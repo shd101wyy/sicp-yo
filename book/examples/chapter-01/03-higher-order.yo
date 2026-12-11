@@ -1,0 +1,120 @@
+// §1.3 — Higher-order procedures: sum, integral, fixed point, Newton's method.
+//
+// `Impl(Fn(...))` is move-only, so a procedure that calls its argument more
+// than once takes it as `&Impl(Fn(...))` and the call site lends it with `&`.
+import("std/math");
+{ println } :: import("std/fmt");
+
+// #region sum
+sum :: (
+  fn(
+    term : &Impl(Fn(x : i64) -> i64),
+    a : i64,
+    next : &Impl(Fn(x : i64) -> i64),
+    b : i64
+  ) -> i64
+)({
+  mut(total) := i64(0);
+  mut(i) := a;
+  while(i <= b, {
+    total = (total + term(i));
+    i = next(i);
+  });
+  total
+});
+
+// #endregion sum
+
+// #region sum-cubes
+cube :: (fn(x : i64) -> i64)(((x * x) * x));
+
+inc :: (fn(x : i64) -> i64)(x + i64(1));
+
+sum_cubes :: (fn(a : i64, b : i64) -> i64)(sum(cube, a, inc, b));
+// #endregion sum-cubes
+
+// #region pi-sum
+pi_sum :: (fn(a : f64, b : f64) -> f64)(
+  sum_f64(x => (f64(1.0) / (x * (x + f64(2.0)))), a, x => (x + f64(4.0)), b)
+);
+
+sum_f64 :: (
+  fn(
+    term : &Impl(Fn(x : f64) -> f64),
+    a : f64,
+    next : &Impl(Fn(x : f64) -> f64),
+    b : f64
+  ) -> f64
+)({
+  mut(total) := f64(0.0);
+  mut(i) := a;
+  while(i <= b, {
+    total = (total + term(i));
+    i = next(i);
+  });
+  total
+});
+// #endregion pi-sum
+
+// #region integral
+integral :: (fn(f : &Impl(Fn(x : f64) -> f64), a : f64, b : f64, dx : f64) -> f64)({
+  add_dx := Impl(Fn(x : f64) -> f64)(x + dx);
+  (dx * sum_f64(f, (a + (dx / f64(2.0))), &add_dx, b))
+});
+// #endregion integral
+
+// #region fixed-point
+average :: (fn(x : f64, y : f64) -> f64)((x + y) / f64(2.0));
+
+average_damp :: (fn(f : &Impl(Fn(x : f64) -> f64)) -> Impl(Fn(x : f64) -> f64))(
+  x => average(x, f(x))
+);
+
+fixed_point :: (fn(f : &Impl(Fn(x : f64) -> f64), first_guess : f64) -> f64)({
+  tolerance :: f64(0.00001);
+  close_enough :: (fn(a : f64, b : f64) -> bool)(
+    (tolerance > (a - b).abs())
+  );
+  mut(guess) := first_guess;
+  mut(steps) := i64(0);
+  while(!close_enough(guess, f(guess)), {
+    if(steps > i64(1000), return(guess));
+    guess = f(guess);
+    steps = (steps + i64(1));
+  });
+  guess
+});
+
+sqrt_fixed_point :: (fn(x : f64) -> f64)(
+  fixed_point(&average_damp(y => (x / y)), f64(1.0))
+);
+// #endregion fixed-point
+
+// #region newton
+deriv :: (fn(g : &Impl(Fn(x : f64) -> f64), x : f64) -> f64)(
+  ((g(x + f64(0.00001)) - g(x)) / f64(0.00001))
+);
+
+newton_transform :: (fn(g : &Impl(Fn(x : f64) -> f64)) -> Impl(Fn(x : f64) -> f64))(
+  x => (x - (g(x) / deriv(g, x)))
+);
+
+newtons_method :: (fn(g : &Impl(Fn(x : f64) -> f64), guess : f64) -> f64)({
+  t := newton_transform(g);
+  fixed_point(&t, guess)
+});
+// #endregion newton
+
+// expect: 3025
+// expect: 3.13959
+// expect: 0.24999
+// expect: 1.41422
+// expect: 1.259921
+main :: (fn() -> unit)({
+  println(`${sum_cubes(i64(1), i64(10))}`);
+  println(`${f64(8.0) * pi_sum(f64(1.0), f64(1000.0)):.5}`);
+  println(`${integral(x => (((x * x) * x)), f64(0.0), f64(1.0), f64(0.01)):.5}`);
+  println(`${sqrt_fixed_point(f64(2.0)):.5}`);
+  println(`${newtons_method(x => (((x * x) * x) - f64(2.0)), f64(1.0)):.6}`);
+});
+export(main);

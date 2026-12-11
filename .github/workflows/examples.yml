@@ -1,0 +1,62 @@
+name: book examples
+
+# Every program in the book is compiled and run, and its printed output
+# compared to the lines the text quotes. A chapter edit reruns everything (the
+# quoted output may be stale); a code-only edit reruns just the touched files.
+#
+# `check-book-examples.py` also checks that every `<<< path#region` include in a
+# chapter resolves, and that every complete ` ```yo ` block in the prose passes
+# `yo check`, so a chapter cannot quote code that does not compile.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'book/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/check-book-examples.py'
+      - '.github/workflows/examples.yml'
+  pull_request:
+    paths:
+      - 'book/**'
+      - 'src/**'
+      - 'tests/**'
+      - 'scripts/check-book-examples.py'
+      - '.github/workflows/examples.yml'
+  workflow_dispatch:
+
+jobs:
+  examples:
+    name: Compile and run every example
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-latest, macos-latest]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Yo toolchain
+        run: |
+          # Pin the release the book is written against. Bumping it is a
+          # deliberate change: a new release can change what a program prints.
+          curl -fsSL https://shd101wyy.github.io/Yo/install.sh \
+            | sh -s -- --version=v0.2.87 --no-deps --no-solver --no-verify
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Show the compiler version
+        run: yo --version
+
+      - name: Run the project's own tests
+        run: yo build test
+
+      - name: Compile and run every book example
+        run: python3 scripts/check-book-examples.py --jobs 2
+
+      - name: Check the book still formats as Yo
+        run: |
+          # The book's examples are ordinary .yo files and must be `yo fmt`
+          # clean, so the table of contents and the programs cannot drift in
+          # whitespace either.
+          yo fmt --check book/examples src/chapter-01

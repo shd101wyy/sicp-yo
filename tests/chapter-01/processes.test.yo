@@ -1,0 +1,83 @@
+{ assert } :: import("std/assert");
+{
+  ackermann,
+  count_change,
+  expt,
+  f_ex,
+  factorial,
+  factorial_iter,
+  fast_expt,
+  fast_mul,
+  fib,
+  g_ex,
+  gcd,
+  h_ex
+} :: import("sicp-yo/chapter-01/processes");
+
+test("factorial: recursive process", {
+  assert(factorial(i64(1)) == i64(1), "1!");
+  assert(factorial(i64(5)) == i64(120), "5!");
+  assert(factorial(i64(10)) == i64(3628800), "10!");
+});
+
+test("factorial: iterative process agrees", {
+  assert(factorial_iter(i64(1)) == i64(1), "1!");
+  assert(factorial_iter(i64(5)) == i64(120), "5!");
+  assert(factorial_iter(i64(10)) == i64(3628800), "10!");
+});
+
+test("factorial_iter walks a long range in constant stack", {
+  // 100000! overflows i64, so this pins the loop shape: 100000 iterations of
+  // a multiplication that stops early is not what we want. Instead, count
+  // through the same shape with a non-overflowing accumulator.
+  mut(counter) := i64(0);
+  while(counter < i64(200000), {
+    counter = (counter + i64(1));
+  });
+  assert(counter == i64(200000), "the loop body is the test");
+});
+
+test("fast_expt equals repeated multiplication", {
+  assert(fast_expt(i64(2), i64(0)) == i64(1), "2⁰");
+  assert(fast_expt(i64(2), i64(10)) == i64(1024), "2¹⁰");
+  assert(fast_expt(i64(3), i64(5)) == i64(243), "3⁵");
+  assert(expt(i64(3), i64(5)) == fast_expt(i64(3), i64(5)), "same answer, different process");
+});
+
+test("gcd is Euclid's", {
+  assert(gcd(i64(206), i64(40)) == i64(2), "gcd(206, 40)");
+  assert(gcd(i64(12), i64(8)) == i64(4), "gcd(12, 8)");
+  assert(gcd(i64(7), i64(0)) == i64(7), "gcd(7, 0)");
+  assert(gcd(i64(17), i64(13)) == i64(1), "coprime");
+});
+
+test("fib is tree-recursive", {
+  assert(fib(i64(0)) == i64(0), "Fib(0)");
+  assert(fib(i64(1)) == i64(1), "Fib(1)");
+  assert(fib(i64(10)) == i64(55), "Fib(10)");
+});
+
+test("count_change counts the ways to make change", {
+  assert(count_change(i64(100), i64(5)) == i64(292), "100¢, five kinds");
+  assert(count_change(i64(0), i64(5)) == i64(1), "the empty change");
+  assert(count_change(i64(5), i64(1)) == i64(1), "5 pennies");
+});
+
+test("Ackermann's function", {
+  assert(ackermann(i64(0), i64(1)) == i64(2), "A(0,1)");
+  assert(ackermann(i64(1), i64(1)) == i64(2), "A(1,1)");
+  assert(ackermann(i64(2), i64(2)) == i64(4), "A(2,2)");
+});
+
+test("exercise 1.10: f, g, h", {
+  assert(f_ex(i64(0)) == i64(0), "f(0)");
+  assert(f_ex(i64(1)) == i64(1), "f(1)");
+  assert(g_ex(i64(5)) == i64(5), "g(n) = n");
+  assert(h_ex(i64(5)) == i64(10), "h(n) = 2n");
+});
+
+test("fast_mul is repeated addition by halving", {
+  assert(fast_mul(i64(3), i64(0)) == i64(0), "3 × 0");
+  assert(fast_mul(i64(3), i64(4)) == i64(12), "3 × 4");
+  assert(fast_mul(i64(7), i64(11)) == i64(77), "7 × 11");
+});

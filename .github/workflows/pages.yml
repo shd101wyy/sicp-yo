@@ -1,0 +1,92 @@
+name: deploy book
+
+# Builds the bilingual VitePress site and publishes it to GitHub Pages:
+#   https://<owner>.github.io/sicp-yo/
+#
+# Pages must be configured with "GitHub Actions" as the source (Settings →
+# Pages → Build and deployment). The workflow reads the owner from the
+# repository, so a fork publishes its own URL.
+#
+# A chapter is only published if its examples pass first: the `examples` job
+# is a dependency, so a site with a program that no longer compiles is never
+# deployed.
+
+on:
+  push:
+    branches: [main]
+    paths:
+      - 'book/**'
+      - 'src/**'
+      - 'scripts/check-book-examples.py'
+      - 'package.json'
+      - 'package-lock.json'
+      - '.github/workflows/pages.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pages: write
+  id-token: write
+
+# One deploy at a time; a queued run is cancelled, but an in-flight one is
+# allowed to finish so a partially uploaded artifact is never published.
+concurrency:
+  group: pages
+  cancel-in-progress: false
+
+jobs:
+  examples:
+    name: Examples pass before publishing
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install the Yo toolchain
+        run: |
+          curl -fsSL https://shd101wyy.github.io/Yo/install.sh \
+            | sh -s -- --version=v0.2.87 --no-deps --no-solver --no-verify
+          echo "$HOME/.local/bin" >> "$GITHUB_PATH"
+
+      - name: Compile and run every book example
+        run: python3 scripts/check-book-examples.py --jobs 2
+
+  build:
+    name: Build the site
+    needs: examples
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '24'
+          cache: npm
+
+      - name: Install the site's dependencies
+        run: npm ci
+
+      - name: Configure GitHub Pages
+        id: pages
+        uses: actions/configure-pages@v5
+
+      - name: Build the static site
+        # `base` is `<repo>/` on a project page and `/` on a user page; reading
+        # it from `configure-pages` keeps both correct without editing config.
+        run: |
+          npm run docs:build -- \
+            --base "${{ steps.pages.outputs.base_path }}/"
+
+      - uses: actions/upload-pages-artifact@v3
+        with:
+          path: book/.vitepress/dist
+
+  deploy:
+    name: Publish to GitHub Pages
+    needs: build
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - id: deployment
+        uses: actions/deploy-pages@v4

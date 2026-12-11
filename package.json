@@ -1,0 +1,14 @@
+{
+  "name": "sicp-yo",
+  "private": true,
+  "type": "module",
+  "description": "Structure and Interpretation of Computer Programs, written in Yo",
+  "scripts": {
+    "docs:dev": "vitepress dev book",
+    "docs:build": "vitepress build book",
+    "docs:preview": "vitepress preview book"
+  },
+  "devDependencies": {
+    "vitepress": "^1.6.4"
+  }
+}

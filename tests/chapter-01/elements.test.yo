@@ -1,0 +1,25 @@
+{ assert } :: import("std/assert");
+{ abs_cond, square, sum_of_squares } :: import("sicp-yo/chapter-01/elements");
+
+test("square of a positive number", {
+  assert(square(i64(5)) == i64(25), "(* 5 5)");
+});
+
+test("square of a negative number", {
+  assert(square(i64(-3)) == i64(9), "(* -3 -3)");
+});
+
+test("sum of squares of two numbers", {
+  // §1.1.4: `(sum-of-squares 3 4)` is 3² + 4².
+  assert(sum_of_squares(i64(3), i64(4)) == i64(25), "3² + 4²");
+});
+
+test("sum of squares is symmetric", {
+  assert(sum_of_squares(i64(3), i64(5)) == sum_of_squares(i64(5), i64(3)), "x² + y²");
+});
+
+test("abs by cond agrees with the builtin", {
+  assert(abs_cond(i64(-7)) == i64(7), "(- 7)");
+  assert(abs_cond(i64(7)) == i64(7), "7");
+  assert(abs_cond(i64(0)) == i64(0), "0");
+});

@@ -1,0 +1,55 @@
+// §1.1.7 — Square roots by Newton's method.
+//
+// Written twice: once as the book's internal definitions spelled as
+// module-level helpers taking `x` as a parameter, and once as closures that
+// capture `x` inside `sqrt_closure`.
+import("std/math");
+{ println } :: import("std/fmt");
+
+// #region sqrt-fn
+good_enough :: (fn(guess : f64, x : f64) -> bool)(
+  (f64(0.001) > ((guess * guess) - x).abs())
+);
+
+improve :: (fn(guess : f64, x : f64) -> f64)(
+  ((guess + (x / guess)) / f64(2.0))
+);
+
+sqrt_iter :: (fn(guess : f64, x : f64) -> f64)(
+  cond(
+    (good_enough(guess, x)) => guess,
+    true => sqrt_iter(improve(guess, x), x)
+  )
+);
+
+sqrt_newton :: (fn(x : f64) -> f64)(sqrt_iter(f64(1.0), x));
+// #endregion sqrt-fn
+
+// The §1.1.7 internal definitions, in Yo: a `fn` item in a block body does not
+// capture the enclosing run-time parameter, so the two helpers become closures
+// (`Impl(Fn(...))` values) that do, and the iteration is a `while` loop.
+// #region sqrt-closure
+sqrt_closure :: (fn(x : f64) -> f64)({
+  local_good_enough := Impl(Fn(guess : f64) -> bool)(
+    (f64(0.001) > ((guess * guess) - x).abs())
+  );
+  local_improve := Impl(Fn(guess : f64) -> f64)(
+    ((guess + (x / guess)) / f64(2.0))
+  );
+  mut(guess) := f64(1.0);
+  while(!local_good_enough(guess), {
+    guess = local_improve(guess);
+  });
+  guess
+});
+// #endregion sqrt-closure
+
+// expect: 3.000092
+// expect: 1.414216
+// expect: 4.000001
+main :: (fn() -> unit)({
+  println(`${sqrt_newton(f64(9.0)):.6}`);
+  println(`${sqrt_newton(f64(2.0)):.6}`);
+  println(`${sqrt_closure(f64(16.0)):.6}`);
+});
+export(main);

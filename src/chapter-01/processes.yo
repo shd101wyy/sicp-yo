@@ -1,0 +1,167 @@
+//! §1.2 — Procedures and the processes they generate.
+//!
+//! The chapter's central distinction: a *procedure* is the text of a recipe; a
+//! *process* is what that recipe does when it runs. `fact` and `fact_iter`
+//! look alike but describe different processes (a linear-recursive one and a
+//! linear-iterative one), and the difference is visible in the shapes their
+//! evaluation traces make.
+//!
+//! ## Tail calls, in Yo
+//!
+//! SICP leans on Scheme's tail-call rule: a procedure whose recursive call is
+//! in tail position runs in constant space. **Yo guarantees no tail-call
+//! elimination** (`docs/en-US/FUNCTIONS.md`), so this book spells every
+//! iterative process two ways: with `recur` where the C compiler can turn the
+//! sibling call into a jump (drop-free, optimized), and with an explicit
+//! `while` loop where the process must be constant-stack *by contract*. Every
+//! `*_iter` function below is a `while` loop; that is the honest Yo
+//! translation of "this process is iterative".
+
+/// §1.2.1 — `(define (factorial n) (if (= n 1) 1 (* n (factorial (- n 1)))))`.
+///
+/// Linear recursive: the multiplication is pending on the way out, so the
+/// process needs `n` frames of stack.
+factorial :: (fn(n : i64) -> i64)(
+  cond((n <= i64(1)) => i64(1), true => (n * factorial(n - i64(1))))
+);
+
+/// §1.2.1 — the same procedure as a linear *iterative* process.
+///
+/// The book's `fact-iter` carries `product` and `counter`; here the two slots
+/// are `mut` locals and the recursion is `while`. Constant stack, by
+/// construction.
+factorial_iter :: (fn(n : i64) -> i64)({
+  mut(product) := i64(1);
+  mut(counter) := i64(1);
+  while(counter <= n, {
+    product = (product * counter);
+    counter = (counter + i64(1));
+  });
+  product
+});
+
+/// §1.2.4 — `(define (fast-expt b n) ...)` by successive squaring.
+///
+/// Recursive, and `O(log n)` deep: the depth is the number of times `n` must
+/// be halved, not `n`.
+fast_expt :: (fn(b : i64, n : i64) -> i64)(
+  cond(
+    (n == i64(0)) => i64(1),
+    ((n % i64(2)) == i64(0)) => {
+      h := fast_expt(b, n / i64(2));
+      h * h
+    },
+    true => (b * fast_expt(b, n - i64(1)))
+  )
+);
+
+/// §1.2.5 — Euclid's algorithm, `(define (gcd a b) (if (= b 0) a (gcd b (remainder a b))))`.
+///
+/// `%` is `remainder` and keeps the sign of the dividend, so this is the book's
+/// algorithm exactly (see §1.2.5's exercise on `remainder` vs `modulo`).
+gcd :: (fn(a : i64, b : i64) -> i64)(
+  cond((b == i64(0)) => a, true => gcd(b, a % b))
+);
+
+/// §1.2.2 — a tree-recursive procedure, `(define (fib n) ...)`.
+///
+/// Exponential: the number of calls is `Fib(n)`. The book uses it to show that
+/// a correct procedure can be catastrophically slow.
+fib :: (fn(n : i64) -> i64)(
+  cond(
+    (n == i64(0)) => i64(0),
+    (n == i64(1)) => i64(1),
+    true => (fib(n - i64(1)) + fib(n - i64(2)))
+  )
+);
+
+/// §1.2.2 — `(define (count-change amount) ...)`: the first dynamic-programming
+/// exercise in the book. Five U.S. coin denominations, tree-recursive.
+first_denomination :: (fn(kinds_of_coins : i64) -> i64)(
+  match(
+    kinds_of_coins,
+    i64(1) => i64(1),
+    i64(2) => i64(5),
+    i64(3) => i64(10),
+    i64(4) => i64(25),
+    _ => i64(50)
+  )
+);
+
+count_change :: (fn(amount : i64, kinds_of_coins : i64) -> i64)(
+  cond(
+    (amount == i64(0)) => i64(1),
+    ((amount < i64(0)) || (kinds_of_coins == i64(0))) => i64(0),
+    true => (
+      count_change(amount, kinds_of_coins - i64(1))
+      + count_change(amount - first_denomination(kinds_of_coins), kinds_of_coins)
+    )
+  )
+);
+
+/// §1.2.3 — the Ackermann function, which grows faster than any primitive
+/// recursive function.
+ackermann :: (fn(x : i64, y : i64) -> i64)(
+  cond(
+    (y == i64(0)) => i64(0),
+    (x == i64(0)) => (i64(2) * y),
+    (y == i64(1)) => i64(2),
+    true => ackermann(x - i64(1), ackermann(x, y - i64(1)))
+  )
+);
+
+/// §1.2.3 — the `f`/`g`/`h` family from exercise 1.10. Their closed forms are
+/// what the exercise asks the reader to find: `g(n) = n` and `h(n) = 2n`.
+f_ex :: (fn(n : i64) -> i64)(
+  cond((n < i64(3)) => n, true => (f_ex(n - i64(1)) + (i64(2) * f_ex(n - i64(2))) + (i64(3) * f_ex(n - i64(3)))))
+);
+
+g_ex :: (fn(n : i64) -> i64)(
+  cond((n == i64(0)) => i64(0), true => (i64(1) + g_ex(n - i64(1))))
+);
+
+h_ex :: (fn(n : i64) -> i64)(
+  cond((n == i64(0)) => i64(0), true => (i64(2) + h_ex(n - i64(1))))
+);
+
+/// §1.2.4 — `(define (expt b n) ...)` linear recursion, for comparison with
+/// `fast_expt`.
+expt :: (fn(b : i64, n : i64) -> i64)(
+  cond((n == i64(0)) => i64(1), true => (b * expt(b, n - i64(1))))
+);
+
+/// §1.2.1 — `(define (inc x) (+ x 1))` and `dec` return in this chapter in
+/// exercise 1.17/1.18's "successive doubling" multiplication.
+inc :: (fn(x : i64) -> i64)(x + i64(1));
+
+dec :: (fn(x : i64) -> i64)(x - i64(1));
+
+/// §1.2.4 exercise 1.17 — multiplication as repeated addition, halving.
+double :: (fn(x : i64) -> i64)(i64(2) * x);
+
+halve :: (fn(x : i64) -> i64)(x / i64(2));
+
+fast_mul :: (fn(a : i64, b : i64) -> i64)(
+  cond(
+    (b == i64(0)) => i64(0),
+    ((b % i64(2)) == i64(0)) => double(fast_mul(a, halve(b))),
+    true => (a + fast_mul(a, b - i64(1)))
+  )
+);
+
+export(factorial);
+export(factorial_iter);
+export(fast_expt);
+export(gcd);
+export(fib);
+export(count_change);
+export(ackermann);
+export(f_ex);
+export(g_ex);
+export(h_ex);
+export(expt);
+export(inc);
+export(dec);
+export(double);
+export(halve);
+export(fast_mul);

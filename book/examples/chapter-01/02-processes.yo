@@ -1,0 +1,74 @@
+// §1.2.1 — Linear recursion and linear iteration.
+//
+// The two factorials compute the same function with different *processes*.
+// Yo guarantees no tail-call elimination, so the iterative process is written
+// as a `while` loop: that is the honest spelling of "this runs in constant
+// space", and it is what the book's `fact-iter` means.
+{ println } :: import("std/fmt");
+
+// #region factorial
+factorial :: (fn(n : i64) -> i64)(
+  cond(
+    (n <= i64(1)) => i64(1),
+    true => (n * factorial(n - i64(1)))
+  )
+);
+// #endregion factorial
+
+// #region factorial-iter
+factorial_iter :: (fn(n : i64) -> i64)({
+  mut(product) := i64(1);
+  mut(counter) := i64(1);
+  while(counter <= n, {
+    product = (product * counter);
+    counter = (counter + i64(1));
+  });
+  product
+});
+// #endregion factorial-iter
+
+// #region fib
+fib :: (fn(n : i64) -> i64)(
+  cond(
+    (n == i64(0)) => i64(0),
+    (n == i64(1)) => i64(1),
+    true => (fib(n - i64(1)) + fib(n - i64(2)))
+  )
+);
+// #endregion fib
+
+// #region count-change
+first_denomination :: (fn(kinds_of_coins : i64) -> i64)(
+  match(
+    kinds_of_coins,
+    i64(1) => i64(1),
+    i64(2) => i64(5),
+    i64(3) => i64(10),
+    i64(4) => i64(25),
+    _ => i64(50)
+  )
+);
+
+count_change :: (fn(amount : i64, kinds_of_coins : i64) -> i64)(
+  cond(
+    (amount == i64(0)) => i64(1),
+    ((amount < i64(0)) || (kinds_of_coins == i64(0))) => i64(0),
+    true => (
+      count_change(amount, kinds_of_coins - i64(1))
+      + count_change(amount - first_denomination(kinds_of_coins), kinds_of_coins)
+    )
+  )
+);
+// #endregion count-change
+
+// expect: 720
+// expect: 720
+// expect: 55
+// expect: 292
+main :: (fn() -> unit)({
+  println(`${factorial(i64(6))}`);
+  println(`${factorial_iter(i64(6))}`);
+  println(`${fib(i64(10))}`);
+  println(`${count_change(i64(100), i64(5))}`);
+});
+export(main);

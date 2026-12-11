@@ -1,0 +1,210 @@
+//! §1.3 — Formulating abstractions with higher-order procedures.
+//!
+//! `sum`, `integral`, `compose`, `fixed_point` and Newton's method all take
+//! procedures as arguments. In Yo a procedure parameter's type is
+//! `Impl(Fn(x : T) -> R)`: one concrete closure type, which any `=>` or named
+//! function fills. `Impl(Fn(...))` is **move-only** (it is a closure, and a
+//! closure owns its captures), so a higher-order procedure that calls its
+//! function argument more than once — or twice in the same expression — takes
+//! it as `&Impl(Fn(...))` and passes `&f` at the call site. Reading a
+//! `&Impl(Fn(...))` is `f(x)`: a reference to a callable is called directly.
+//!
+//! `Impl` is static dispatch: every arm of a `cond` that returns a closure must
+//! return the *same* closure type, so two different lambda literals in two
+//! arms are E0601 by design (`Dyn(Fn(...))` is the dynamic-dispatch spelling,
+//! reached for in §3).
+
+import("std/math");
+
+/// §1.3.1 — `(define (sum term a next b) ...)`.
+///
+/// The book's `sum` is tail-recursive; Yo's "iterative process" is a `while`
+/// loop, so this is constant-stack by construction and the whole `a..b` range
+/// can be walked. `next` is `&Impl(Fn(...))` because the loop calls it once
+/// per step on a fresh value each time.
+sum :: (
+  fn(
+    term : &Impl(Fn(x : i64) -> i64),
+    a : i64,
+    next : &Impl(Fn(x : i64) -> i64),
+    b : i64
+  ) -> i64
+)({
+  mut(total) := i64(0);
+  mut(i) := a;
+  while(i <= b, {
+    total = (total + term(i));
+    i = next(i);
+  });
+  total
+});
+
+/// §1.3.1 — the float twin, because §1.3.1's `pi-sum` and §1.3.2's `integral`
+/// are over the reals.
+sum_f64 :: (
+  fn(
+    term : &Impl(Fn(x : f64) -> f64),
+    a : f64,
+    next : &Impl(Fn(x : f64) -> f64),
+    b : f64
+  ) -> f64
+)({
+  mut(total) := f64(0.0);
+  mut(i) := a;
+  while(i <= b, {
+    total = (total + term(i));
+    i = next(i);
+  });
+  total
+});
+
+/// §1.3.1 — `(define (pi-sum a b)
+///              (sum (lambda (x) (/ 1.0 (* x (+ x 2)))) a (lambda (x) (+ x 4)) b))`.
+///
+/// `1/(x(x+4))` with step `4`, which sums to `π/8`: the book's `pi-sum` is
+/// `1/(x(x+2))` with step `4` (so `8 * pi-sum` approximates π).
+pi_sum :: (fn(a : f64, b : f64) -> f64)(
+  sum_f64(x => (f64(1.0) / (x * (x + f64(2.0)))), a, x => (x + f64(4.0)), b)
+);
+
+/// §1.3.1 — `(define (inc x) (+ x 1))` over `f64`, for `integral`'s `next`.
+inc_f64 :: (fn(x : f64) -> f64)(x + f64(1.0));
+
+/// §1.3.2 — `(define (integral f a b dx)
+///              (define (add-dx x) (+ x dx))
+///              (* (sum f (+ a (/ dx 2.0)) add-dx b) dx))`.
+///
+/// The step is `dx`, so `next` is a closure over it rather than `inc_f64`.
+integral :: (fn(f : &Impl(Fn(x : f64) -> f64), a : f64, b : f64, dx : f64) -> f64)({
+  add_dx := Impl(Fn(x : f64) -> f64)(x + dx);
+  dx * sum_f64(f, a + (dx / f64(2.0)), &add_dx, b)
+});
+
+/// §1.3.2 — Simpson's rule, exercise 1.29.
+simpson_integral :: (fn(f : &Impl(Fn(x : f64) -> f64), a : f64, b : f64, n : i64) -> f64)({
+  h := ((b - a) / f64(n));
+  mut(total) := (f(a) + f(b));
+  mut(i) := i64(1);
+  while(i < n, {
+    x := (a + (h * f64(i)));
+    factor := cond(((i % i64(2)) == i64(0)) => f64(2.0), true => f64(4.0));
+    total = (total + (factor * f(x)));
+    i = (i + i64(1));
+  });
+  (h / f64(3.0)) * total
+});
+
+/// §1.3.3 — `(define (average x y) (/ (+ x y) 2))`.
+average :: (fn(x : f64, y : f64) -> f64)((x + y) / f64(2.0));
+
+/// §1.3.3 — `(define (average-damp f) (lambda (x) (average x (f x))))`.
+average_damp :: (fn(f : &Impl(Fn(x : f64) -> f64)) -> Impl(Fn(x : f64) -> f64))(
+  x => average(x, f(x))
+);
+
+/// §1.3.3 — `(define (fixed-point f first-guess) ...)` with the book's
+/// tolerance.
+///
+/// The book's loop is tail-recursive; here it is a `while`, and a bound on the
+/// iterations keeps a non-converging `f` from spinning forever — the book
+/// assumes convergence, a program should not.
+fixed_point :: (fn(f : &Impl(Fn(x : f64) -> f64), first_guess : f64) -> f64)({
+  tolerance :: f64(0.00001);
+  close_enough :: (fn(a : f64, b : f64) -> bool)(
+    tolerance > (a - b).abs()
+  );
+  mut(guess) := first_guess;
+  mut(i) := i64(0);
+  while(!close_enough(guess, f(guess)), {
+    if(i > i64(1000), return(guess));
+    guess = f(guess);
+    i = (i + i64(1));
+  });
+  guess
+});
+
+/// §1.3.3 — `(define (sqrt x) (fixed-point (average-damp (lambda (y) (/ x y))) 1.0))`.
+sqrt_fixed_point :: (fn(x : f64) -> f64)(
+  fixed_point(&average_damp(y => (x / y)), f64(1.0))
+);
+
+/// §1.3.3 — the cube root, exercise 1.35: the fixed point of
+/// `x -> (x + y/x²)/3`.
+cube_root :: (fn(x : f64) -> f64)({
+  damped := average_damp(y => (x / (y * y)));
+  fixed_point(&damped, f64(1.0))
+});
+
+/// §1.3.4 — `compose`, with `&` parameters so either closure may be named
+/// more than once.
+compose :: (
+  fn(
+    f : &Impl(Fn(x : f64) -> f64),
+    g : &Impl(Fn(x : f64) -> f64)
+  ) -> Impl(Fn(x : f64) -> f64)
+)(x => f(g(x)));
+
+/// §1.3.4 — exercise 1.43's `repeated`: `f` applied `n` times.
+///
+/// Two closure literals in the two `cond` arms would be E0601, so the identity
+/// is a named function: both arms then hand back *the same* closure type only
+/// through `compose`'s result. Here each branch builds a different closure, so
+/// this one needs `Dyn` to unify — the book shows both spellings.
+identity_f64 :: (fn(x : f64) -> f64)(x);
+
+/// §1.3.4 — the static spelling: `repeated` iterates a *loop*, not a
+/// recursive closure, so both arms can share `compose`.
+repeated_apply :: (fn(f : &Impl(Fn(x : i64) -> i64), n : i64, x : i64) -> i64)({
+  mut(result) := x;
+  mut(i) := i64(0);
+  while(i < n, {
+    result = f(result);
+    i = (i + i64(1));
+  });
+  result
+});
+
+/// §1.3.4 — exercise 1.41's `double`: `(double f)` applies `f` twice.
+double :: (fn(f : &Impl(Fn(x : i64) -> i64)) -> Impl(Fn(x : i64) -> i64))(
+  x => f(f(x))
+);
+
+/// §1.3.3 — Newton's method as a fixed-point search:
+/// `(define (newton-transform g) (lambda (x) (- x (/ (g x) ((deriv g) x)))))`.
+newton_transform :: (fn(g : &Impl(Fn(x : f64) -> f64)) -> Impl(Fn(x : f64) -> f64))(
+  x => (x - (g(x) / deriv(g, x)))
+);
+
+/// §1.3.3 — the book's numerical derivative.
+deriv :: (fn(g : &Impl(Fn(x : f64) -> f64), x : f64) -> f64)(
+  (g(x + f64(0.00001)) - g(x)) / f64(0.00001)
+);
+
+/// §1.3.3 — `(define (newtons-method g guess) (fixed-point (newton-transform g) guess))`.
+newtons_method :: (fn(g : &Impl(Fn(x : f64) -> f64), guess : f64) -> f64)({
+  t := newton_transform(g);
+  fixed_point(&t, guess)
+});
+
+/// §1.3.4 — exercise 1.42's `compose`, at `i64`, for the exercise's tests.
+inc :: (fn(x : i64) -> i64)(x + i64(1));
+
+export(sum);
+export(sum_f64);
+export(pi_sum);
+export(integral);
+export(simpson_integral);
+export(average);
+export(average_damp);
+export(fixed_point);
+export(sqrt_fixed_point);
+export(cube_root);
+export(compose);
+export(identity_f64);
+export(repeated_apply);
+export(double);
+export(newton_transform);
+export(deriv);
+export(newtons_method);
+export(inc);
+export(inc_f64);
