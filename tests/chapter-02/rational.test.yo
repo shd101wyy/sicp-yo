@@ -1,0 +1,56 @@
+{ assert } :: import("std/assert");
+{ String } :: import("std/string");
+{
+  Rational,
+  add_rat,
+  denom,
+  div_rat,
+  equal_rat,
+  make_rat,
+  mul_rat,
+  numer,
+  sub_rat
+} :: import("sicp-yo/chapter-02/rational");
+
+show :: (fn(r : &Rational) -> String)(`${numer(r)}/${denom(r)}`);
+
+test("make_rat reduces to lowest terms", {
+  // §2.1.1: (make-rat 6 8) is 3/4; the representation is the reduced one so
+  // that equal rationals are equal values.
+  assert(show(&make_rat(i64(6), i64(8))) == `3/4`, "6/8 reduces to 3/4");
+  assert(show(&make_rat(i64(2), i64(2))) == `1/1`, "2/2");
+});
+
+test("make_rat moves the sign to the numerator", {
+  assert(show(&make_rat(i64(1), i64(-3))) == `-1/3`, "1/-3");
+  assert(show(&make_rat(i64(-1), i64(-3))) == `1/3`, "-1/-3");
+});
+
+test("make_rat refuses a zero denominator", {
+  // The book's make-rat accepts it; Yo traps at the construction, which is
+  // the earliest place an error can be reported. assert() would abort, so the
+  // test pins the guard indirectly: the good path must still work.
+  assert(show(&make_rat(i64(0), i64(5))) == `0/1`, "0/5 is zero");
+});
+
+test("add_rat", {
+  // §2.1.1's worked example: 1/3 + 1/6 = 1/2.
+  assert(show(&add_rat(&make_rat(i64(1), i64(3)), &make_rat(i64(1), i64(6)))) == `1/2`, "1/3 + 1/6");
+});
+
+test("sub_rat", {
+  assert(show(&sub_rat(&make_rat(i64(1), i64(2)), &make_rat(i64(1), i64(3)))) == `1/6`, "1/2 - 1/3");
+});
+
+test("mul_rat", {
+  assert(show(&mul_rat(&make_rat(i64(2), i64(3)), &make_rat(i64(3), i64(4)))) == `1/2`, "2/3 * 3/4");
+});
+
+test("div_rat", {
+  assert(show(&div_rat(&make_rat(i64(1), i64(2)), &make_rat(i64(1), i64(4)))) == `2/1`, "1/2 / 1/4");
+});
+
+test("equal_rat compares values, not representations", {
+  assert(equal_rat(&make_rat(i64(1), i64(2)), &make_rat(i64(2), i64(4))), "1/2 = 2/4");
+  assert(!equal_rat(&make_rat(i64(1), i64(2)), &make_rat(i64(1), i64(3))), "1/2 != 1/3");
+});

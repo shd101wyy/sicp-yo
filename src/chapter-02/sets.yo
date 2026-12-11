@@ -1,0 +1,185 @@
+//! §2.3.3 — Representing sets.
+//!
+//! The book builds sets three ways: an unordered list, an ordered list, and a
+//! binary tree. Yo's standard library already has the production answer
+//! (`HashSet`), so this module keeps the three pedagogical ones and shows the
+//! comparison: the list versions are `O(n)` per membership test, the tree is
+//! `O(log n)` when balanced, and `HashSet` is the one to use in real code.
+
+{ ArrayList } :: import("std/collections/array-list");
+
+/// §2.3.3 — an unordered set as a list. Membership is a linear scan.
+SetList :: struct(items : ArrayList(i64));
+derive(SetList, Clone);
+
+set_list_new :: (fn() -> SetList)(SetList(items : ArrayList(i64).new()));
+
+set_list_adjoin :: (fn(s : &SetList, x : i64) -> SetList)({
+  mut(out) := SetList(items : s.items.clone());
+  if(!set_list_contains(s, x), {
+    out.items.push(x);
+  });
+  out
+});
+
+set_list_contains :: (fn(s : &SetList, x : i64) -> bool)({
+  mut(found) := false;
+  mut(i) := usize(0);
+  while((i < s.items.len()) && !found, {
+    if(s.items(i) == x, {
+      found = true;
+    });
+    i = (i + usize(1));
+  });
+  found
+});
+
+set_list_union :: (fn(a : &SetList, b : &SetList) -> SetList)({
+  mut(out) := SetList(items : a.items.clone());
+  mut(i) := usize(0);
+  while(i < b.items.len(), {
+    if(!set_list_contains(&out, b.items(i)), {
+      out.items.push(b.items(i));
+    });
+    i = (i + usize(1));
+  });
+  out
+});
+
+set_list_intersection :: (fn(a : &SetList, b : &SetList) -> SetList)({
+  mut(out) := SetList(items : ArrayList(i64).new());
+  mut(i) := usize(0);
+  while(i < a.items.len(), {
+    if(set_list_contains(b, a.items(i)), {
+      out.items.push(a.items(i));
+    });
+    i = (i + usize(1));
+  });
+  out
+});
+
+/// §2.3.3 — an ordered set as a sorted list, so membership can stop early.
+///
+/// Insertion keeps the list sorted; that is what makes the tree below worth
+/// building, since a sorted list *is* a degenerate tree.
+SetOrdered :: struct(items : ArrayList(i64));
+derive(SetOrdered, Clone);
+
+set_ordered_new :: (fn() -> SetOrdered)(SetOrdered(items : ArrayList(i64).new()));
+
+set_ordered_adjoin :: (fn(s : &SetOrdered, x : i64) -> SetOrdered)({
+  mut(out) := SetOrdered(items : ArrayList(i64).new());
+  mut(i) := usize(0);
+  mut(inserted) := false;
+  while(i < s.items.len(), {
+    v := s.items(i);
+    if(v == x, {
+      inserted = true;
+    }, if(!inserted && (x < v), {
+      out.items.push(x);
+      inserted = true;
+    }));
+    if(v != x, {
+      out.items.push(v);
+    });
+    i = (i + usize(1));
+  });
+  if(!inserted, {
+    out.items.push(x);
+  });
+  out
+});
+
+set_ordered_contains :: (fn(s : &SetOrdered, x : i64) -> bool)({
+  mut(found) := false;
+  mut(i) := usize(0);
+  while(i < s.items.len(), {
+    v := s.items(i);
+    if(v == x, {
+      found = true;
+    });
+    if(v > x, {
+      return(found);
+    });
+    i = (i + usize(1));
+  });
+  found
+});
+
+/// §2.3.3 — a binary search tree. `.Empty` is the empty tree; a node holds a
+/// value and two subtrees. `Box` because the recursion needs a sized field.
+Tree :: enum(
+  Empty,
+  Node(value : i64, left : Box(Self), right : Box(Self))
+);
+derive(Tree, Clone);
+
+tree_new :: (fn() -> Tree)(Tree.Empty);
+
+tree_member :: (fn(t : &Tree, x : i64) -> bool)(
+  match(
+    t,
+    .Empty => false,
+    .Node(v, l, r) => cond(
+      (x == v.*) => true,
+      (x < v.*) => tree_member(&l.*.*, x),
+      true => tree_member(&r.*.*, x)
+    )
+  )
+);
+
+/// §2.3.3 — `(define (adjoin-set x set) …)` for the tree representation.
+tree_adjoin :: (fn(t : &Tree, x : i64) -> Tree)(
+  match(
+    t,
+    .Empty => Tree.Node(value : x, left : Box.new(Tree.Empty), right : Box.new(Tree.Empty)),
+    .Node(v, l, r) => cond(
+      (x == v.*) => t.clone(),
+      (x < v.*) => Tree.Node(
+        value : v.*,
+        left : Box.new(tree_adjoin(&l.*.*, x)),
+        right : Box.new(r.*.*.clone())
+      ),
+      true => Tree.Node(
+        value : v.*,
+        left : Box.new(l.*.*.clone()),
+        right : Box.new(tree_adjoin(&r.*.*, x))
+      )
+    )
+  )
+);
+
+/// §2.3.3 — the in-order walk, which visits a tree's values sorted.
+tree_to_list :: (fn(t : &Tree) -> ArrayList(i64))({
+  mut(out) := ArrayList(i64).new();
+  tree_walk(t, &mut out);
+  out
+});
+
+tree_walk :: (fn(t : &Tree, out : &mut ArrayList(i64)) -> unit)(
+  match(
+    t,
+    .Empty => (),
+    .Node(v, l, r) => {
+      tree_walk(&l.*.*, out);
+      out.push(v.*);
+      tree_walk(&r.*.*, out);
+    }
+  )
+);
+
+export(SetList);
+export(set_list_new);
+export(set_list_adjoin);
+export(set_list_contains);
+export(set_list_union);
+export(set_list_intersection);
+export(SetOrdered);
+export(set_ordered_new);
+export(set_ordered_adjoin);
+export(set_ordered_contains);
+export(Tree);
+export(tree_new);
+export(tree_member);
+export(tree_adjoin);
+export(tree_to_list);

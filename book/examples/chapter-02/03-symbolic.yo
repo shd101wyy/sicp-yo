@@ -1,0 +1,71 @@
+// §2.4 — Symbolic differentiation, and the dispatch table.
+//
+// §2.4.2 differentiates symbolic expressions; §2.4.3 replaces the `cond` on
+// tags with `get`/`put` on a table keyed by `(operator, type)`. In Yo the tag
+// is an enum, so the safe dispatch is a `match`; the table is the book's
+// data-directed style, and the lesson is that Yo's type system removes the
+// reason the table existed.
+{ println } :: import("std/fmt");
+{ String } :: import("std/string");
+
+// #region expr
+Expr :: enum(
+  Num(value : f64),
+  Var(name : String),
+  Sum(left : Rc(Self), right : Rc(Self)),
+  Product(left : Rc(Self), right : Rc(Self))
+);
+derive(Expr, Clone);
+
+number :: (fn(n : f64) -> Expr)(Expr.Num(value : n));
+variable :: (fn(name : String) -> Expr)(Expr.Var(name : name));
+sum :: (fn(a : &Expr, b : &Expr) -> Expr)(
+  Expr.Sum(left : Rc.new(a.clone()), right : Rc.new(b.clone()))
+);
+product :: (fn(a : &Expr, b : &Expr) -> Expr)(
+  Expr.Product(left : Rc.new(a.clone()), right : Rc.new(b.clone()))
+);
+// #endregion expr
+
+// #region deriv
+deriv :: (fn(e : &Expr, var : &str) -> Expr)(
+  match(
+    e,
+    .Num(_) => number(f64(0.0)),
+    .Var(n) => cond((n.*.as_str() == var.*) => number(f64(1.0)), true => number(f64(0.0))),
+    .Sum(l, r) => sum(&deriv(&l.*.*, var), &deriv(&r.*.*, var)),
+    .Product(l, r) => sum(
+      &product(&r.*.*, &deriv(&l.*.*, var)),
+      &product(&deriv(&r.*.*, var), &l.*.*)
+    )
+  )
+);
+// #endregion deriv
+
+// #region show
+show :: (fn(e : &Expr) -> String)(
+  match(
+    e,
+    .Num(n) => `${n.*}`,
+    .Var(n) => n.*.clone(),
+    .Sum(l, r) => `(+ ${show(&l.*.*)} ${show(&r.*.*)})`,
+    .Product(l, r) => `(* ${show(&l.*.*)} ${show(&r.*.*)})`
+  )
+);
+// #endregion show
+
+// expect: 0
+// expect: 1
+// expect: (+ 1 0)
+// expect: (+ (* y 1) (* 0 x))
+// expect: (+ (* x 1) (* 1 x))
+main :: (fn() -> unit)({
+  println(show(&deriv(&number(f64(5.0)), "x")));
+  println(show(&deriv(&variable(`x`), "x")));
+  println(show(&deriv(&sum(&variable(`x`), &number(f64(3.0))), "x")));
+  println(show(&deriv(&product(&variable(`x`), &variable(`y`)), "x")));
+  // §2.4.2's exercise 2.56 asks for exponentiation; this is the product rule
+  // applied to x*x, unsimplified, exactly as the book prints it.
+  println(show(&deriv(&product(&variable(`x`), &variable(`x`)), "x")));
+});
+export(main);

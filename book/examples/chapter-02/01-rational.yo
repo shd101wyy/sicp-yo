@@ -1,0 +1,75 @@
+// §2.1.1 — Rational-number arithmetic.
+//
+// The book's data abstraction: a constructor, two selectors, and operations
+// written against them. The struct is the representation; the interface is the
+// functions' signatures.
+{ assert } :: import("std/assert");
+{ String } :: import("std/string");
+{ println } :: import("std/fmt");
+import("std/math");
+
+// #region make-rat
+Rational :: struct(numer : i64, denom : i64);
+derive(Rational, Clone, Copy);
+
+make_rat :: (fn(n : i64, d : i64) -> Rational)({
+  assert(d != i64(0), "a zero denominator has no rational value");
+  sign := cond((d < i64(0)) => i64(-1), true => i64(1));
+  g := gcd_i64(n.abs(), d.abs());
+  Rational(numer : ((sign * n) / g), denom : ((sign * d) / g))
+});
+
+numer :: (fn(r : &Rational) -> i64)(r.numer);
+denom :: (fn(r : &Rational) -> i64)(r.denom);
+
+gcd_i64 :: (fn(a : i64, b : i64) -> i64)(
+  cond((b == i64(0)) => a, true => gcd_i64(b, (a % b)))
+);
+// #endregion make-rat
+
+// #region add-rat
+add_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat(
+    ((x.numer * y.denom) + (y.numer * x.denom)),
+    (x.denom * y.denom)
+  )
+);
+
+sub_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat(
+    ((x.numer * y.denom) - (y.numer * x.denom)),
+    (x.denom * y.denom)
+  )
+);
+
+mul_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat((x.numer * y.numer), (x.denom * y.denom))
+);
+
+div_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat((x.numer * y.denom), (x.denom * y.numer))
+);
+
+equal_rat :: (fn(x : &Rational, y : &Rational) -> bool)(
+  (x.numer * y.denom) == (y.numer * x.denom)
+);
+// #endregion add-rat
+
+show :: (fn(r : &Rational) -> String)(`${numer(r)}/${denom(r)}`);
+
+// §2.1.1 — the arithmetic in use: 1/3 + 1/6 = 1/2.
+// expect: 1/2
+// expect: 1/6
+// expect: 1/2
+// expect: 2/1
+// expect: -1/3
+main :: (fn() -> unit)({
+  third := make_rat(i64(1), i64(3));
+  sixth := make_rat(i64(1), i64(6));
+  println(`${show(&add_rat(&third, &sixth))}`);
+  println(`${show(&sub_rat(&make_rat(i64(1), i64(2)), &third))}`);
+  println(`${show(&mul_rat(&make_rat(i64(2), i64(3)), &make_rat(i64(3), i64(4))))}`);
+  println(`${show(&div_rat(&make_rat(i64(1), i64(2)), &make_rat(i64(1), i64(4))))}`);
+  println(`${show(&make_rat(i64(1), i64(-3)))}`);
+});
+export(main);

@@ -1,0 +1,82 @@
+//! §2.1 — Building abstractions with data.
+//!
+//! SICP's rational-number example is the model of a data abstraction: two
+//! constructors (`make-rat`), two selectors (`numer`, `denom`), and operations
+//! written against the *interface* so the representation can change underneath.
+//!
+//! Yo's struct is the representation; the constructor and selectors are
+//! ordinary functions, and the contract is whoever calls them. The alternative
+//! representations §2.1.2 discusses — a pair, a `(num . den)` list — are just
+//! other constructors behind the same selectors.
+
+{ assert } :: import("std/assert");
+import("std/math");
+
+/// §2.1.1 — the rational as a struct of two `i64`s.
+Rational :: struct(numer : i64, denom : i64);
+derive(Rational, Clone, Copy);
+
+/// §2.1.1 — `(define (make-rat n d) (cons n d))`, reduced to lowest terms so
+/// two equal rationals have equal representations.
+///
+/// A zero denominator has no value in the rationals; the book's `make-rat`
+/// accepts it and the error surfaces later, at a division. This one traps at
+/// the construction, which is the friendlier place to fail.
+make_rat :: (fn(n : i64, d : i64) -> Rational)({
+  assert(d != i64(0), "make_rat: a zero denominator has no rational value");
+  sign := cond((d < i64(0)) => i64(-1), true => i64(1));
+  g := gcd_i64(n.abs(), d.abs());
+  Rational(numer : ((sign * n) / g), denom : ((sign * d) / g))
+});
+
+numer :: (fn(r : &Rational) -> i64)(r.numer);
+
+denom :: (fn(r : &Rational) -> i64)(r.denom);
+
+/// §2.1.1 — `(define (add-rat x y) ...)`.
+add_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat(
+    (x.numer * y.denom) + (y.numer * x.denom),
+    x.denom * y.denom
+  )
+);
+
+/// §2.1.1 — `sub-rat`.
+sub_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat(
+    (x.numer * y.denom) - (y.numer * x.denom),
+    x.denom * y.denom
+  )
+);
+
+/// §2.1.1 — `mul-rat`.
+mul_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat(x.numer * y.numer, x.denom * y.denom)
+);
+
+/// §2.1.1 — `div-rat`.
+div_rat :: (fn(x : &Rational, y : &Rational) -> Rational)(
+  make_rat(x.numer * y.denom, x.denom * y.numer)
+);
+
+/// §2.1.1 — `equal-rat?`.
+equal_rat :: (fn(x : &Rational, y : &Rational) -> bool)(
+  (x.numer * y.denom) == (y.numer * x.denom)
+);
+
+/// §2.1.1 — Euclid's `gcd` over non-negative `i64`s (chapter 1's `gcd`
+/// returns a non-negative result only when its arguments are non-negative).
+gcd_i64 :: (fn(a : i64, b : i64) -> i64)(
+  cond((b == i64(0)) => a, true => gcd_i64(b, a % b))
+);
+
+export(Rational);
+export(make_rat);
+export(numer);
+export(denom);
+export(add_rat);
+export(sub_rat);
+export(mul_rat);
+export(div_rat);
+export(equal_rat);
+export(gcd_i64);

@@ -1,0 +1,69 @@
+{ assert } :: import("std/assert");
+{ String } :: import("std/string");
+{
+  Expr,
+  addend,
+  augend,
+  deriv,
+  is_number,
+  is_same_variable,
+  is_variable,
+  multiplicand,
+  multiplier,
+  number,
+  product,
+  show,
+  sum,
+  value_of,
+  variable
+} :: import("sicp-yo/chapter-02/symbolic");
+
+test("number and variable predicates", {
+  assert(is_number(&number(f64(3.0))), "(number? 3)");
+  assert(!is_number(&variable(`x`)), "(number? x)");
+  assert(is_variable(&variable(`x`)), "(variable? x)");
+});
+
+test("is_same_variable", {
+  assert(is_same_variable(&variable(`x`), &variable(`x`)), "x = x");
+  assert(!is_same_variable(&variable(`x`), &variable(`y`)), "x != y");
+  assert(!is_same_variable(&number(f64(1.0)), &number(f64(1.0))), "numbers are not variables");
+});
+
+test("deriv: constant and variable", {
+  // §2.4.2: dx(5) = 0, dx(x) = 1, dx(y) = 0.
+  assert(show(&deriv(&number(f64(5.0)), "x")) == `0`, "d5/dx = 0");
+  assert(show(&deriv(&variable(`x`), "x")) == `1`, "dx/dx = 1");
+  assert(show(&deriv(&variable(`y`), "x")) == `0`, "dy/dx = 0");
+});
+
+test("deriv: sums", {
+  // dx(x + 3) = 1 + 0.
+  e := sum(&variable(`x`), &number(f64(3.0)));
+  assert(show(&deriv(&e, "x")) == `(+ 1 0)`, "d(x+3)/dx");
+});
+
+test("deriv: products by the product rule", {
+  // dx(x * x) = x*1 + 1*x, in the book's unsimplified form.
+  e := product(&variable(`x`), &variable(`x`));
+  assert(show(&deriv(&e, "x")) == `(+ (* x 1) (* 1 x))`, "d(x*x)/dx");
+});
+
+test("deriv: the book's worked example", {
+  // §2.4.2's (deriv '(* x y) 'x) is (+ y (* x 0)) with the book's rules.
+  e := product(&variable(`x`), &variable(`y`));
+  assert(show(&deriv(&e, "x")) == `(+ (* y 1) (* 0 x))`, "d(x*y)/dx");
+});
+
+test("selectors", {
+  e := sum(&number(f64(1.0)), &number(f64(2.0)));
+  assert(show(&augend(&e)) == `1`, "augend");
+  assert(show(&addend(&e)) == `2`, "addend");
+  p := product(&number(f64(3.0)), &number(f64(4.0)));
+  assert(show(&multiplicand(&p)) == `3`, "multiplicand");
+  assert(show(&multiplier(&p)) == `4`, "multiplier");
+});
+
+test("value_of reads a number literal", {
+  assert(value_of(&number(f64(2.5))) == f64(2.5), "2.5");
+});

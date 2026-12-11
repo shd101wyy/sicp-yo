@@ -1,0 +1,114 @@
+{ assert } :: import("std/assert");
+{ ArrayList } :: import("std/collections/array-list");
+{ String } :: import("std/string");
+{
+  Datum,
+  append,
+  car,
+  cdr,
+  cons,
+  is_null,
+  is_number,
+  is_pair,
+  length,
+  list,
+  list_ref,
+  map_datum,
+  same_pair,
+  show
+} :: import("sicp-yo/chapter-02/pairs");
+
+nums :: (fn(xs : &ArrayList(i64)) -> Datum)({
+  mut(ds) := ArrayList(Datum).new();
+  mut(i) := usize(0);
+  while(i < xs.len(), {
+    ds.push(Datum.Num(value : f64(xs(i))));
+    i = (i + usize(1));
+  });
+  list(&ds)
+});
+
+test("cons, car and cdr", {
+  p := cons(&Datum.Num(value : f64(1.0)), &Datum.Num(value : f64(2.0)));
+  assert(show(&car(&p)) == `1`, "car");
+  assert(show(&cdr(&p)) == `2`, "cdr");
+});
+
+test("list builds a proper list in order", {
+  mut(xs) := ArrayList(i64).new();
+  xs.push(i64(1));
+  xs.push(i64(2));
+  xs.push(i64(3));
+  assert(show(&nums(&xs)) == `(1 2 3)`, "(list 1 2 3)");
+});
+
+test("the empty list", {
+  assert(is_null(&Datum.Nil), "(null? nil)");
+  assert(show(&Datum.Nil) == `()`, "prints as ()");
+});
+
+test("predicates", {
+  mut(xs) := ArrayList(i64).new();
+  xs.push(i64(7));
+  l := nums(&xs);
+  assert(is_pair(&l), "(pair? l)");
+  assert(!is_pair(&Datum.Num(value : f64(1.0))), "(pair? 1)");
+  assert(is_number(&Datum.Num(value : f64(1.0))), "(number? 1)");
+});
+
+test("list-ref", {
+  mut(xs) := ArrayList(i64).new();
+  xs.push(i64(10));
+  xs.push(i64(20));
+  xs.push(i64(30));
+  l := nums(&xs);
+  assert(show(&list_ref(&l, usize(0))) == `10`, "first");
+  assert(show(&list_ref(&l, usize(2))) == `30`, "third");
+  assert(show(&list_ref(&l, usize(9))) == `()`, "past the end");
+});
+
+test("length", {
+  mut(xs) := ArrayList(i64).new();
+  xs.push(i64(1));
+  xs.push(i64(2));
+  assert(length(&nums(&xs)) == usize(2), "two elements");
+  assert(length(&Datum.Nil) == usize(0), "the empty list");
+});
+
+test("append", {
+  mut(a) := ArrayList(i64).new();
+  a.push(i64(1));
+  a.push(i64(2));
+  mut(b) := ArrayList(i64).new();
+  b.push(i64(3));
+  assert(show(&append(&nums(&a), &nums(&b))) == `(1 2 3)`, "(append (1 2) (3))");
+});
+
+test("map over a list — exercise 2.21", {
+  mut(xs) := ArrayList(i64).new();
+  xs.push(i64(1));
+  xs.push(i64(2));
+  xs.push(i64(3));
+  square_datum := Impl(Fn(d : &Datum) -> Datum)({
+    v := match(d, .Num(n) => n, _ => f64(0.0));
+    Datum.Num(value : (v * v))
+  });
+  assert(show(&map_datum(&square_datum, &nums(&xs))) == `(1 4 9)`, "squares");
+});
+
+test("eq? is identity, not structural equality", {
+  // §2.3.1: two pairs that print the same are not eq?; a cloned handle is.
+  a := cons(&Datum.Num(value : f64(1.0)), &Datum.Nil);
+  b := cons(&Datum.Num(value : f64(1.0)), &Datum.Nil);
+  c := a.clone();
+  assert(!same_pair(&a, &b), "two cons calls make two pairs");
+  assert(same_pair(&a, &c), "a clone is the same pair");
+  assert(show(&a) == show(&b), "yet they print the same");
+});
+
+test("sharing a tail is eq? on that tail", {
+  tail := cons(&Datum.Num(value : f64(2.0)), &Datum.Nil);
+  a := cons(&Datum.Num(value : f64(1.0)), &tail);
+  b := cons(&Datum.Num(value : f64(9.0)), &tail);
+  assert(same_pair(&cdr(&a), &cdr(&b)), "the shared tail is one pair");
+});

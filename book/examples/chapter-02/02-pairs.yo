@@ -1,0 +1,167 @@
+// §2.2 — Pairs and lists.
+//
+// `cons` builds a pair from anything, including other pairs. In Yo the
+// recursion lives in a type: a `Datum` pair is one heap tuple behind one `Rc`,
+// which is what makes `eq?` a real identity test (see `same_pair`).
+{ println } :: import("std/fmt");
+{ ArrayList } :: import("std/collections/array-list");
+{ String } :: import("std/string");
+
+// #region datum
+Datum :: enum(
+  Nil,
+  Num(value : f64),
+  Cons(pair : Rc(Tuple(Self, Self)))
+);
+derive(Datum, Clone);
+
+cons :: (fn(a : &Datum, b : &Datum) -> Datum)(
+  Datum.Cons(pair : Rc.new((a.clone(), b.clone())))
+);
+
+car :: (fn(d : &Datum) -> Datum)(
+  match(d, .Cons(p) => p.*.*.0.clone(), _ => Datum.Nil)
+);
+
+cdr :: (fn(d : &Datum) -> Datum)(
+  match(d, .Cons(p) => p.*.*.1.clone(), _ => Datum.Nil)
+);
+// #endregion datum
+
+// #region list
+list :: (fn(xs : &ArrayList(Datum)) -> Datum)({
+  mut(result) := Datum.Nil;
+  mut(i) := xs.len();
+  while(i > usize(0), {
+    i = (i - usize(1));
+    result = cons(&xs(i), &result);
+  });
+  result
+});
+
+length :: (fn(d : &Datum) -> usize)(
+  match(d, .Cons(p) => (usize(1) + length(&p.*.*.1)), _ => usize(0))
+);
+
+list_ref :: (fn(d : &Datum, n : usize) -> Datum)(
+  cond(
+    (n == usize(0)) => car(d),
+    true => list_ref(&cdr(d), n - usize(1))
+  )
+);
+// #endregion list
+
+// #region append
+append :: (fn(xs : &Datum, ys : &Datum) -> Datum)(
+  match(
+    xs,
+    .Nil => ys.clone(),
+    .Cons(p) => cons(&p.*.*.0, &append(&p.*.*.1, ys)),
+    num => num.clone()
+  )
+);
+// #endregion append
+
+// #region show
+show :: (fn(d : &Datum) -> String)(
+  match(
+    d,
+    .Nil => `()`,
+    .Num(n) => `${n.*}`,
+    .Cons(_) => {
+      mut(out) := `(`;
+      show_at(d, &mut out, true);
+      out.push_str(")");
+      out
+    }
+  )
+);
+
+show_at :: (fn(d : &Datum, out : &mut String, first : bool) -> unit)(
+  match(
+    d,
+    .Nil => (),
+    .Num(n) => {
+      out.push_str(n.to_string().as_str());
+    },
+    .Cons(p) => {
+      if(!first, out.push_str(" "));
+      show_at(&p.*.*.0, out, true);
+      match(
+        &p.*.*.1,
+        .Nil => (),
+        .Cons(_) => show_at(&p.*.*.1, out, false),
+        tail => {
+          out.push_str(" . ");
+          show_at(&tail.*, out, true);
+        }
+      );
+    }
+  )
+);
+// #endregion show
+
+// #region eq
+// Two pairs from two `cons` calls are different objects; a clone of a handle
+// is the same object. `Rc`'s `==` compares payloads, so identity is
+// `Weak.ptr_eq` after a downgrade.
+same_pair :: (fn(a : &Datum, b : &Datum) -> bool)(
+  match(
+    a,
+    .Cons(pa) => match(
+      b,
+      .Cons(pb) => {
+        wa := Rc.downgrade(pa);
+        wb := Rc.downgrade(pb);
+        wa.ptr_eq(&wb)
+      },
+      _ => false
+    ),
+    _ => false
+  )
+);
+// #endregion eq
+
+nums :: (fn(xs : &ArrayList(i64)) -> Datum)({
+  mut(ds) := ArrayList(Datum).new();
+  mut(i) := usize(0);
+  while(i < xs.len(), {
+    ds.push(Datum.Num(value : f64(xs(i))));
+    i = (i + usize(1));
+  });
+  list(&ds)
+});
+
+// expect: (1 2 3)
+// expect: 3
+// expect: 2
+// expect: (10 20 30 4)
+// expect: 30
+// expect: false
+// expect: true
+main :: (fn() -> unit)({
+  mut(xs) := ArrayList(i64).new();
+  xs.push(i64(1));
+  xs.push(i64(2));
+  xs.push(i64(3));
+  l := nums(&xs);
+  println(show(&l));
+  println(`${length(&l)}`);
+  println(show(&list_ref(&l, usize(1))));
+
+  mut(us) := ArrayList(i64).new();
+  us.push(i64(10));
+  us.push(i64(20));
+  us.push(i64(30));
+  mut(ys) := ArrayList(i64).new();
+  ys.push(i64(4));
+  println(show(&append(&nums(&us), &nums(&ys))));
+  println(show(&list_ref(&nums(&us), usize(2))));
+
+  a := cons(&Datum.Num(value : f64(1.0)), &l);
+  b := cons(&Datum.Num(value : f64(1.0)), &l);
+  c := a.clone();
+  println(`${same_pair(&a, &b)}`);
+  println(`${same_pair(&a, &c)}`);
+});
+export(main);

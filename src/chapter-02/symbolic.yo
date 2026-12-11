@@ -1,0 +1,150 @@
+//! §2.4 — Multiple representations and the data-directed dispatch table.
+//!
+//! §2.4.2 differentiates symbolic expressions; §2.4.3 replaces the explicit
+//! `cond` on tags with `get`/`put` on a table keyed by `(operator, type)`. In
+//! Yo the tag is an enum, so the *safe* dispatch is a `match`; the table is
+//! the book's data-directed style, and the interesting lesson is that Yo's
+//! type system removes the reason the table existed — which is why the
+//! `deriv` here is a `match`, and the table is kept as the §2.4.3 exercise.
+
+{ panic } :: import("std/assert");
+{ HashMap } :: import("std/collections/hash-map");
+{ String } :: import("std/string");
+
+/// §2.4.2 — the symbolic value the differentiator works over.
+Expr :: enum(
+  Num(value : f64),
+  Var(name : String),
+  Sum(left : Rc(Self), right : Rc(Self)),
+  Product(left : Rc(Self), right : Rc(Self))
+);
+derive(Expr, Clone);
+
+number :: (fn(n : f64) -> Expr)(Expr.Num(value : n));
+
+variable :: (fn(name : String) -> Expr)(Expr.Var(name : name));
+
+sum :: (fn(a : &Expr, b : &Expr) -> Expr)(
+  Expr.Sum(left : Rc.new(a.clone()), right : Rc.new(b.clone()))
+);
+
+product :: (fn(a : &Expr, b : &Expr) -> Expr)(
+  Expr.Product(left : Rc.new(a.clone()), right : Rc.new(b.clone()))
+);
+
+is_number :: (fn(e : &Expr) -> bool)(
+  match(e, .Num(_) => true, _ => false)
+);
+
+is_variable :: (fn(e : &Expr) -> bool)(
+  match(e, .Var(_) => true, _ => false)
+);
+
+is_same_variable :: (fn(a : &Expr, b : &Expr) -> bool)(
+  match(
+    a,
+    .Var(an) => match(b, .Var(bn) => (an.* == bn.*), _ => false),
+    _ => false
+  )
+);
+
+/// A small numeric literal in a symbolic expression.
+value_of :: (fn(e : &Expr) -> f64)(
+  match(e, .Num(n) => n.*, _ => f64(0.0))
+);
+
+name_of :: (fn(e : &Expr) -> String)(
+  match(e, .Var(n) => n.*.clone(), _ => panic("name_of: not a variable"))
+);
+
+/// §2.4.2 — `(define (deriv exp var) ...)`.
+///
+/// The book's `cond` chain over tags and operators becomes a `match` on the
+/// constructor: the tag *is* the type, so `(eq? (car exp) '+)` is `.Sum(_, _)`.
+deriv :: (fn(e : &Expr, var : &str) -> Expr)(
+  match(
+    e,
+    .Num(_) => number(f64(0.0)),
+    .Var(n) => cond((n.*.as_str() == var.*) => number(f64(1.0)), true => number(f64(0.0))),
+    .Sum(l, r) => sum(&deriv(&l.*.*, var), &deriv(&r.*.*, var)),
+    // The book's product rule, in the book's order:
+    //   (+ (* (multiplier e) (deriv (multiplicand e) var))
+    //      (* (deriv (multiplier e) var) (multiplicand e)))
+    .Product(l, r) => sum(
+      &product(&r.*.*, &deriv(&l.*.*, var)),
+      &product(&deriv(&r.*.*, var), &l.*.*)
+    )
+  )
+);
+
+/// §2.4.2 — the printer, in the book's prefix style: `(+ x 1)`.
+show :: (fn(e : &Expr) -> String)(
+  match(
+    e,
+    .Num(n) => `${n.*}`,
+    .Var(n) => n.*.clone(),
+    .Sum(l, r) => `(+ ${show(&l.*.*)} ${show(&r.*.*)})`,
+    .Product(l, r) => `(* ${show(&l.*.*)} ${show(&r.*.*)})`
+  )
+);
+
+/// §2.4.2 — exercise 2.57's `augend`/`multiplicand`, as selectors.
+augend :: (fn(e : &Expr) -> Expr)(
+  match(e, .Sum(l, _) => l.*.*.clone(), _ => number(f64(0.0)))
+);
+
+addend :: (fn(e : &Expr) -> Expr)(
+  match(e, .Sum(_, r) => r.*.*.clone(), _ => number(f64(0.0)))
+);
+
+multiplicand :: (fn(e : &Expr) -> Expr)(
+  match(e, .Product(l, _) => l.*.*.clone(), _ => number(f64(1.0)))
+);
+
+multiplier :: (fn(e : &Expr) -> Expr)(
+  match(e, .Product(_, r) => r.*.*.clone(), _ => number(f64(1.0)))
+);
+
+/// §2.4.3 — the data-directed table. `put(op, type, proc)` installs a handler;
+/// `get(op, type)` finds it. The key is `(op, type)` as two strings, exactly
+/// the book's `(put 'deriv '+ derivative)` shape.
+///
+/// The handler is `Rc(Dyn(Fn(&Expr, &str) -> Expr))` — a procedure as a *value*
+/// in a data structure, which is the one shape `Impl(Fn(...))` cannot hold
+/// (static dispatch means one concrete type per table, and a table holds many
+/// different handlers).
+Table :: struct(entries : HashMap(String, Rc(Dyn(Fn(e : &Expr, var : &str) -> Expr))));
+derive(Table, Clone);
+
+table_new :: (fn() -> Table)(Table(entries : HashMap(String, Rc(Dyn(Fn(e : &Expr, var : &str) -> Expr))).new()));
+
+put :: (
+  fn(t : &mut Table, op : &str, ty : &str, proc : Rc(Dyn(Fn(e : &Expr, var : &str) -> Expr))) -> unit
+)({
+  t.entries.insert(`(${op},${ty})`, proc);
+});
+
+get :: (fn(t : &Table, op : &str, ty : &str) -> Option(Rc(Dyn(Fn(e : &Expr, var : &str) -> Expr))))(
+  t.entries.get(`(${op},${ty})`).cloned()
+);
+
+export(Expr);
+export(number);
+export(variable);
+export(sum);
+export(product);
+export(is_number);
+export(is_variable);
+export(is_same_variable);
+export(value_of);
+export(name_of);
+export(deriv);
+export(show);
+export(augend);
+export(addend);
+export(multiplicand);
+export(multiplier);
+export(Table);
+export(table_new);
+export(put);
+export(get);

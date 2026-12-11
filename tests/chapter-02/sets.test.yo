@@ -1,0 +1,73 @@
+{ assert } :: import("std/assert");
+{
+  SetList,
+  SetOrdered,
+  Tree,
+  set_list_adjoin,
+  set_list_contains,
+  set_list_intersection,
+  set_list_new,
+  set_list_union,
+  set_ordered_adjoin,
+  set_ordered_contains,
+  set_ordered_new,
+  tree_adjoin,
+  tree_member,
+  tree_new,
+  tree_to_list
+} :: import("sicp-yo/chapter-02/sets");
+
+test("unordered set: adjoin dedups", {
+  s := set_list_new();
+  s1 := set_list_adjoin(&s, i64(3));
+  s2 := set_list_adjoin(&s1, i64(3));
+  assert(set_list_contains(&s2, i64(3)), "3 is a member");
+  assert(s2.items.len() == usize(1), "and only once");
+});
+
+test("unordered set: union and intersection", {
+  mut(a) := set_list_new();
+  a = set_list_adjoin(&a, i64(1));
+  a = set_list_adjoin(&a, i64(2));
+  mut(b) := set_list_new();
+  b = set_list_adjoin(&b, i64(2));
+  b = set_list_adjoin(&b, i64(3));
+  u := set_list_union(&a, &b);
+  assert(set_list_contains(&u, i64(1)), "union has 1");
+  assert(set_list_contains(&u, i64(3)), "union has 3");
+  assert(u.items.len() == usize(3), "union has three elements");
+  i := set_list_intersection(&a, &b);
+  assert((i.items.len() == usize(1)) && set_list_contains(&i, i64(2)), "intersection is {2}");
+});
+
+test("ordered set: insertion keeps the list sorted", {
+  mut(s) := set_ordered_new();
+  s = set_ordered_adjoin(&s, i64(3));
+  s = set_ordered_adjoin(&s, i64(1));
+  s = set_ordered_adjoin(&s, i64(2));
+  assert((s.items(usize(0)) == i64(1)) && (s.items(usize(1)) == i64(2)), "sorted");
+  assert(set_ordered_contains(&s, i64(3)), "3 is present");
+  assert(!set_ordered_contains(&s, i64(4)), "4 is not");
+});
+
+test("binary tree: member and sorted walk", {
+  // §2.3.3's example tree: 7 at the root, 3 and 9 below.
+  mut(t) := tree_new();
+  t = tree_adjoin(&t, i64(7));
+  t = tree_adjoin(&t, i64(3));
+  t = tree_adjoin(&t, i64(9));
+  t = tree_adjoin(&t, i64(1));
+  t = tree_adjoin(&t, i64(5));
+  assert(tree_member(&t, i64(5)), "5 is a member");
+  assert(!tree_member(&t, i64(4)), "4 is not");
+  xs := tree_to_list(&t);
+  assert(xs.len() == usize(5), "five values");
+  assert((xs(usize(0)) == i64(1)) && (xs(usize(4)) == i64(9)), "walk is sorted");
+});
+
+test("binary tree: adding a duplicate changes nothing", {
+  mut(t) := tree_new();
+  t = tree_adjoin(&t, i64(2));
+  t = tree_adjoin(&t, i64(2));
+  assert(tree_to_list(&t).len() == usize(1), "still one element");
+});

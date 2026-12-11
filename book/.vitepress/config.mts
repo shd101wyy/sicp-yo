@@ -10,10 +10,12 @@ const grammar = JSON.parse(
 
 const chapters = [
   { text: 'Chapter 1 — Building Abstractions with Procedures', link: '/chapter-01' },
+  { text: 'Chapter 2 — Building Abstractions with Data', link: '/chapter-02' },
 ]
 
 const zhChapters = [
   { text: '第一章 —— 用过程构建抽象', link: '/zh-CN/chapter-01' },
+  { text: '第二章 —— 用数据构建抽象', link: '/zh-CN/chapter-02' },
 ]
 
 export default defineConfig({
