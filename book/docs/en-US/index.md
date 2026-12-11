@@ -44,7 +44,7 @@ same book for a language whose values have owners.
 - [Chapter 1 — Building Abstractions with Procedures](/chapter-01)
 - [Chapter 2 — Building Abstractions with Data](/chapter-02)
 - [Chapter 3 — Modularity, Objects, and State](/chapter-03)
-- Chapter 4 — Metalinguistic Abstraction (in progress)
+- [Chapter 4 — Metalinguistic Abstraction](/chapter-04)
 - Chapter 5 — Computing with Register Machines (in progress)
 
 ## Building locally

@@ -1,0 +1,468 @@
+//! §4.1 — The metacircular evaluator.
+//!
+//! SICP's chapter 4 builds a Scheme interpreter in Scheme. This module builds a
+//! small Scheme interpreter in Yo: a `Value` type, an environment of frames,
+//! `eval` and `apply`, and a table of primitives. It is the book's centrepiece
+//! and its proof that the programs of chapters 1–3 are all the language needs.
+//!
+//! ## Two Yo constraints shape the design
+//!
+//! 1. **Mutually recursive type definitions are rejected** ("cyclic
+//!    definition"), so `Value` cannot hold a closure that holds a frame that
+//!    holds `Value`. The break is to make an environment a **frame index**: a
+//!    closure stores the number of the frame it was made in, and the
+//!    evaluator looks that number up in its `Store`.
+//! 2. **SICP's `Value` holds procedures as data**, not as host closures. A
+//!    primitive is an index into a table of host functions, so the interpreted
+//!    language's data never contains a Yo closure — which is exactly §4.1.4's
+//!    "data abstraction of the evaluator" lesson.
+//!
+//! The reader (text → `Expr`) is a separate module, `std/s-expr` in the book's
+//! own tree; here it is small enough to live beside the evaluator.
+
+{ ArrayList } :: import("std/collections/array-list");
+{ HashMap } :: import("std/collections/hash-map");
+{ String } :: import("std/string");
+{ RefCell } :: import("std/sync/refcell");
+{ panic } :: import("std/assert");
+{ rune } :: import("std/string/rune");
+
+/// §4.1.1 — what the interpreted language computes with.
+///
+/// `Closure` stores a **frame index**, not a frame: that is the recursion
+/// break (see the module comment). `Sym` keeps a symbol, `Nil` the empty
+/// list, and `Cons` a pair — the chapter's `Value` with no host procedure in
+/// it.
+Value :: enum(
+  Num(value : f64),
+  Sym(name : String),
+  Bool(value : bool),
+  Nil,
+  Cons(car : Rc(Self), cdr : Rc(Self)),
+  Prim(index : usize),
+  Closure(params : Rc(ArrayList(String)), body : Rc(Self), frame : usize)
+);
+derive(Value, Clone);
+
+/// §4.1.1 — one frame of the environment: a parent index and the bindings.
+Frame :: struct(parent : Option(usize), vars : HashMap(String, Value));
+
+/// §4.1.1 — the frame store. The evaluator owns it; a closure names a frame by
+/// index, so `Value` never names `Frame` and the loop is broken.
+Store :: struct(frames : ArrayList(Frame));
+
+store_new :: (fn() -> Store)(Store(frames : ArrayList(Frame).new()));
+
+/// A frame with no parent: the global environment.
+store_root :: (fn(s : &mut Store) -> usize)({
+  s.frames.push(Frame(parent : .None, vars : HashMap(String, Value).new()));
+  s.frames.len() - usize(1)
+});
+
+/// A child frame, for a procedure call.
+store_child :: (fn(s : &mut Store, parent : usize) -> usize)({
+  s.frames.push(Frame(parent : .Some(parent), vars : HashMap(String, Value).new()));
+  s.frames.len() - usize(1)
+});
+
+/// §4.1.1 — `define` in a frame.
+frame_define :: (fn(s : &mut Store, frame : usize, name : &str, v : Value) -> unit)({
+  s.frames(frame).vars.insert(String.from(name), v);
+});
+
+/// §4.1.1 — `lookup-variable-value`: walk the parent chain.
+lookup :: (fn(s : &Store, frame : usize, name : &str) -> Option(Value))({
+  mut(at) := frame;
+  mut(found) := Option(Value).None;
+  mut(done) := false;
+  while(!done, {
+    got := s.frames(at).vars.get(name).cloned();
+    match(
+      got,
+      .Some(v) => {
+        found = .Some(v);
+        done = true;
+      },
+      .None => match(
+        s.frames(at).parent,
+        .Some(p) => {
+          at = p;
+        },
+        .None => {
+          done = true;
+        }
+      )
+    );
+  });
+  found
+});
+
+/// §4.1.1 — the primitives of the interpreted language: a table of host
+/// functions, and a `Prim` value is an index into it.
+BinOp :: enum(Add, Sub, Mul, Div, Lt, Gt, Eq);
+
+prim_of :: (fn(i : usize) -> BinOp)(
+  match(
+    i,
+    usize(0) => BinOp.Add,
+    usize(1) => BinOp.Sub,
+    usize(2) => BinOp.Mul,
+    usize(3) => BinOp.Div,
+    usize(4) => BinOp.Lt,
+    usize(5) => BinOp.Gt,
+    _ => BinOp.Eq
+  )
+);
+
+number_of :: (fn(v : &Value) -> f64)(
+  match(v, .Num(n) => n.*, _ => panic("expected a number"))
+);
+
+prim_apply :: (fn(index : usize, args : &ArrayList(Value)) -> Value)({
+  op := prim_of(index);
+  a := number_of(&args(usize(0)));
+  b := number_of(&args(usize(1)));
+  match(
+    op,
+    .Add => Value.Num(value : (a + b)),
+    .Sub => Value.Num(value : (a - b)),
+    .Mul => Value.Num(value : (a * b)),
+    .Div => Value.Num(value : (a / b)),
+    .Lt => Value.Bool(value : (a < b)),
+    .Gt => Value.Bool(value : (a > b)),
+    .Eq => Value.Bool(value : (a == b))
+  )
+});
+
+/// §4.1.1 — `eval` over the `Value` tree.
+///
+/// The interpreted language is a subset of Scheme: numbers, booleans, symbols,
+/// `(if p a b)`, `(lambda (x …) body)`, and application. `define` and `set!`
+/// need a mutable binding and are exercised in the chapter's text.
+eval :: (fn(s : &mut Store, v : &Value, frame : usize) -> Value)(
+  match(
+    v,
+    .Num(_) => v.clone(),
+    .Bool(_) => v.clone(),
+    .Nil => Value.Nil,
+    .Prim(_) => v.clone(),
+    .Sym(name) => match(lookup(s, frame, name.*.as_str()), .Some(got) => got, .None => Value.Nil),
+    .Cons(head, rest) => {
+      // A `Cons`'s two halves are `Rc` cells, so the head is read through two
+      // derefs: the `&Value` scrutinee lends the `Rc`, `.*` names its payload.
+      callee := eval(s, &head.*.*, frame);
+      cond(
+        is_form(&head.*.*, "if") => eval_if(s, &rest.*.*, frame),
+        is_form(&head.*.*, "lambda") => eval_lambda(s, &rest.*.*, frame),
+        is_form(&head.*.*, "quote") => quote(&rest.*.*),
+        is_form(&head.*.*, "define") => eval_define(s, &rest.*.*, frame),
+        is_form(&head.*.*, "set!") => eval_set(s, &rest.*.*, frame),
+        true => apply_value(s, &callee, &rest.*.*, frame)
+      )
+    },
+    .Closure(_, _, _) => v.clone()
+  )
+);
+
+/// Whether `v` is the symbol `name` — a form's head.
+is_form :: (fn(v : &Value, name : &str) -> bool)(
+  match(v, .Sym(s) => (s.*.as_str() == name.*), _ => false)
+);
+
+/// `(quote x)` returns the datum without evaluating it.
+quote :: (fn(rest : &Value) -> Value)(
+  match(rest, .Cons(first, _) => first.*.*.clone(), _ => Value.Nil)
+);
+
+/// `(if p a b)`: evaluate `p`, then `a` or `b`.
+eval_if :: (fn(s : &mut Store, args : &Value, frame : usize) -> Value)({
+  predicate := nth(args, usize(0));
+  consq := nth(args, usize(1));
+  alt := nth(args, usize(2));
+  branch := eval(s, &predicate, frame);
+  cond(is_truthy(&branch) => eval(s, &consq, frame), true => eval(s, &alt, frame))
+});
+
+/// `(lambda (p …) body)`: a closure over the current frame.
+eval_lambda :: (fn(s : &mut Store, args : &Value, frame : usize) -> Value)(
+  Value.Closure(
+    params : Rc.new(params_of(nth(args, usize(0)))),
+    body : Rc.new(nth(args, usize(1))),
+    frame : frame
+  )
+);
+
+/// `(define name value)`: bind in the current frame.
+eval_define :: (fn(s : &mut Store, args : &Value, frame : usize) -> Value)({
+  name := match(nth(args, usize(0)), .Sym(n) => n.clone(), _ => panic("define needs a symbol"));
+  val := eval(s, &nth(args, usize(1)), frame);
+  frame_define(s, frame, name.as_str(), val.clone());
+  val
+});
+
+/// `(set! name value)`: rebind the nearest frame that holds `name`.
+eval_set :: (fn(s : &mut Store, args : &Value, frame : usize) -> Value)({
+  name := match(nth(args, usize(0)), .Sym(n) => n.clone(), _ => panic("set! needs a symbol"));
+  val := eval(s, &nth(args, usize(1)), frame);
+  mut(at) := frame;
+  mut(done) := false;
+  while(!done, {
+    if(s.frames(at).vars.get(name.as_str()).is_some(), {
+      s.frames(at).vars.insert(name.clone(), val.clone());
+      done = true;
+    }, match(
+      s.frames(at).parent,
+      .Some(p) => {
+        at = p;
+      },
+      .None => {
+        done = true;
+      }
+    ));
+  });
+  val
+});
+
+/// §4.1.2 — `apply`: a primitive indexes its table, a closure calls `eval` in
+/// a fresh frame binding the parameters.
+apply_value :: (fn(s : &mut Store, callee : &Value, args : &Value, frame : usize) -> Value)(
+  match(
+    callee,
+    .Prim(index) => prim_apply(index.*, &arg_list(s, args, frame)),
+    .Closure(params, body, closure_frame) => {
+      call_frame := store_child(s, closure_frame.*);
+      bind_args(s, &params.*.*, args, call_frame, frame);
+      eval(s, &body.*.*, call_frame)
+    },
+    _ => Value.Nil
+  )
+);
+
+/// Evaluate every argument, in order.
+arg_list :: (fn(s : &mut Store, args : &Value, frame : usize) -> ArrayList(Value))({
+  mut(out) := ArrayList(Value).new();
+  mut(cur) := args.clone();
+  mut(done) := false;
+  while(!done, {
+    step := match(
+      &cur,
+      .Nil => Option(Value).None,
+      .Cons(a, rest) => .Some(rest.*.*.clone()),
+      _ => Option(Value).None
+    );
+    match(
+      &cur,
+      .Nil => {
+        done = true;
+      },
+      .Cons(a, _) => {
+        out.push(eval(s, &a.*.*, frame));
+      },
+      other => {
+        out.push(eval(s, other, frame));
+        done = true;
+      }
+    );
+    match(
+      step,
+      .Some(next) => {
+        cur = next;
+      },
+      .None => {
+        done = true;
+      }
+    );
+  });
+  out
+});
+
+/// §4.1.1 — the parameter names of a `lambda` list.
+params_of :: (fn(lst : &Value) -> ArrayList(String))({
+  mut(out) := ArrayList(String).new();
+  mut(cur) := lst.clone();
+  mut(done) := false;
+  while(!done, {
+    nxt := match(&cur, .Cons(_, rest) => Option(Value).Some(rest.*.*.clone()), _ => Option(Value).None);
+    match(
+      &cur,
+      .Cons(a, _) => {
+        out.push(match(&a.*.*, .Sym(n) => n.*.clone(), _ => panic("a parameter must be a symbol")));
+      },
+      _ => {
+        done = true;
+      }
+    );
+    match(
+      nxt,
+      .Some(next) => {
+        cur = next;
+      },
+      .None => {
+        done = true;
+      }
+    );
+  });
+  out
+});
+
+/// Bind each parameter to its argument in `frame`.
+bind_args :: (
+  fn(
+    s : &mut Store,
+    params : &ArrayList(String),
+    args : &Value,
+    frame : usize,
+    caller_frame : usize
+  ) -> unit
+)({
+  values := arg_list(s, args, caller_frame);
+  mut(i) := usize(0);
+  while(i < params.len(), {
+    frame_define(s, frame, params(i).as_str(), values(i).clone());
+    i = (i + usize(1));
+  });
+});
+
+/// The nth element of a list; `.Nil` past the end.
+nth :: (fn(lst : &Value, n : usize) -> Value)({
+  mut(cur) := lst.clone();
+  mut(k) := n;
+  while(k > usize(0), {
+    cur = match(&cur, .Cons(_, rest) => rest.*.*.clone(), _ => Value.Nil);
+    k = (k - usize(1));
+  });
+  match(&cur, .Cons(first, _) => first.*.*.clone(), _ => Value.Nil)
+});
+
+/// Scheme truth: only `#f` is false.
+is_truthy :: (fn(v : &Value) -> bool)(
+  match(v, .Bool(b) => b.*, _ => true)
+);
+
+export(Value);
+export(Frame);
+export(Store);
+export(store_new);
+export(store_root);
+export(store_child);
+export(frame_define);
+export(lookup);
+export(eval);
+export(apply_value);
+export(prim_apply);
+export(nth);
+export(params_of);
+export(arg_list);
+export(read);
+export(Reader);
+export(tokenize);
+
+/// Split a program into `(`, `)` and atom tokens.
+tokenize :: (fn(src : &str) -> ArrayList(String))({
+  mut(out) := ArrayList(String).new();
+  mut(cur) := String.from("");
+  mut(i) := usize(0);
+  bytes := src.as_bytes();
+  while(i < bytes.len(), {
+    c := bytes(i);
+    is_paren := ((c == u8(40)) || (c == u8(41)));
+    is_space := ((c == u8(32)) || ((c == u8(10)) || (c == u8(9))));
+    if(is_paren || is_space, {
+      if(cur.len() > usize(0), {
+        out.push(cur.clone());
+        cur = String.from("");
+      });
+      if(is_paren, {
+        out.push(String.from(if(c == u8(40), "(", ")")));
+      });
+    }, {
+      cur.push(rune(char : u32(c)));
+    });
+    i = (i + usize(1));
+  });
+  if(cur.len() > usize(0), {
+    out.push(cur);
+  });
+  out
+});
+
+/// A token that starts with a digit is a number.
+is_number_token :: (fn(tok : &String) -> bool)(
+  (tok.len() > usize(0)) && {
+    first := tok.as_str().as_bytes()(usize(0));
+    (first >= u8(48)) && (first <= u8(57))
+  }
+);
+
+/// The numeric value of a token (integers and simple decimals).
+parse_number :: (fn(tok : &String) -> f64)({
+  match(tok.parse(f64), .Ok(parsed) => parsed, .Err(_) => f64(0.0))
+});
+
+/// A minimal reader: `(+ 20 22)` → a `Value` list.
+///
+/// The cursor is one `Rc(RefCell(usize))` shared by the recursive parser, which
+/// is the chapter-3 cell idiom used for what a `mut` local cannot express: a
+/// position that a nested call advances.
+Reader :: struct(tokens : ArrayList(String), pos : Rc(RefCell(usize)));
+
+read :: (fn(src : &str) -> Value)({
+  r := Reader(tokens : tokenize(src), pos : Rc.new(RefCell(usize).new(usize(0))));
+  read_expr(&r)
+});
+
+/// The next token, advancing the cursor.
+next_token :: (fn(r : &Reader) -> String)({
+  tok := r.tokens(r.pos.*.with(pos => pos.*)).clone();
+  r.pos.*.with_mut(pos => {
+    pos.* = (pos.* + usize(1));
+  });
+  tok
+});
+
+/// Whether the cursor is at `which` (`"("` or `")"`).
+at_paren :: (fn(r : &Reader, which : &str) -> bool)({
+  here := r.pos.*.with(pos => pos.*);
+  (here < r.tokens.len()) && (r.tokens(here).as_str() == which.*)
+});
+
+/// Read one expression: a list, a number, or a symbol.
+read_expr :: (fn(r : &Reader) -> Value)(
+  cond(
+    at_paren(r, "(") => read_list(r),
+    true => {
+      tok := next_token(r);
+      cond(
+        is_number_token(&tok) => Value.Num(value : parse_number(&tok)),
+        true => Value.Sym(name : tok)
+      )
+    }
+  )
+);
+
+/// Read `( … )` into a proper list.
+list_of :: (fn(items : &ArrayList(Value)) -> Value)({
+  mut(result) := Value.Nil;
+  mut(i) := items.len();
+  while(i > usize(0), {
+    i = (i - usize(1));
+    result = Value.Cons(car : Rc.new(items(i).clone()), cdr : Rc.new(result));
+  });
+  result
+});
+
+/// Read `( … )` into a proper list, back to front.
+read_list :: (fn(r : &Reader) -> Value)({
+  next_token(r); // the `(`
+  mut(items) := ArrayList(Value).new();
+  mut(done) := false;
+  while(!done, {
+    if(at_paren(r, ")"), {
+      next_token(r);
+      done = true;
+    }, {
+      items.push(read_expr(r));
+    });
+  });
+  list_of(&items)
+});

@@ -1,0 +1,107 @@
+{ assert } :: import("std/assert");
+{ ArrayList } :: import("std/collections/array-list");
+{ String } :: import("std/string");
+{
+  Store,
+  Value,
+  apply_value,
+  eval,
+  frame_define,
+  lookup,
+  nth,
+  params_of,
+  read,
+  store_child,
+  store_new,
+  store_root
+} :: import("sicp-yo/chapter-04/evaluator");
+
+num :: (fn(v : &Value) -> f64)(match(v, .Num(n) => n.*, _ => f64(-1.0)));
+
+/// A fresh evaluator with the primitives the tests need.
+fresh :: (fn() -> Store)({
+  mut(s) := store_new();
+  root := store_root(&mut s);
+  frame_define(&mut s, root, "+", Value.Prim(index : usize(0)));
+  frame_define(&mut s, root, "-", Value.Prim(index : usize(1)));
+  frame_define(&mut s, root, "*", Value.Prim(index : usize(2)));
+  frame_define(&mut s, root, "/", Value.Prim(index : usize(3)));
+  frame_define(&mut s, root, "<", Value.Prim(index : usize(4)));
+  frame_define(&mut s, root, ">", Value.Prim(index : usize(5)));
+  frame_define(&mut s, root, "=", Value.Prim(index : usize(6)));
+  s
+});
+
+test("the reader reads a number", {
+  v := read("42");
+  assert(num(&v) == f64(42.0), "42");
+});
+
+test("the reader reads a list", {
+  v := read("(+ 1 2)");
+  assert(match(&v, .Cons(_, _) => true, _ => false), "a pair");
+});
+
+test("self-evaluating values", {
+  mut(s) := fresh();
+  assert(num(&eval(&mut s, &read("7"), usize(0))) == f64(7.0), "a number");
+});
+
+test("primitive application — §4.1.1", {
+  mut(s) := fresh();
+  assert(num(&eval(&mut s, &read("(+ 20 22)"), usize(0))) == f64(42.0), "(+ 20 22)");
+  assert(num(&eval(&mut s, &read("(* 3 4)"), usize(0))) == f64(12.0), "(* 3 4)");
+});
+
+test("lambda application — §4.1.1", {
+  mut(s) := fresh();
+  // The book's second example: ((lambda (x) (+ x 1)) 41).
+  assert(
+    num(&eval(&mut s, &read("((lambda (x) (+ x 1)) 41)"), usize(0))) == f64(42.0),
+    "((lambda (x) (+ x 1)) 41)"
+  );
+});
+
+test("if evaluates one branch", {
+  mut(s) := fresh();
+  assert(num(&eval(&mut s, &read("(if (< 1 2) 10 20)"), usize(0))) == f64(10.0), "the true branch");
+  assert(num(&eval(&mut s, &read("(if (> 1 2) 10 20)"), usize(0))) == f64(20.0), "the false branch");
+});
+
+test("define and lookup — §4.1.6", {
+  mut(s) := fresh();
+  eval(&mut s, &read("(define x 5)"), usize(0));
+  assert(num(&eval(&mut s, &read("(* x x)"), usize(0))) == f64(25.0), "x is 5");
+});
+
+test("a recursive procedure written in the interpreted language", {
+  mut(s) := fresh();
+  eval(&mut s, &read("(define fact (lambda (n) (if (< n 2) 1 (* n (fact (- n 1))))))"), usize(0));
+  assert(num(&eval(&mut s, &read("(fact 5)"), usize(0))) == f64(120.0), "5! = 120");
+});
+
+test("nested frames see the parent's bindings", {
+  mut(s) := fresh();
+  eval(&mut s, &read("(define x 7)"), usize(0));
+  child := store_child(&mut s, usize(0));
+  assert(num(&eval(&mut s, &read("(+ x 1)"), child)) == f64(8.0), "the child sees x");
+});
+
+test("params_of reads a lambda list", {
+  ps := params_of(&read("(x y)"));
+  assert((ps.len() == usize(2)) && (ps(usize(0)) == `x`), "x and y");
+});
+
+test("nth", {
+  lst := read("(10 20 30)");
+  assert(num(&nth(&lst, usize(0))) == f64(10.0), "first");
+  assert(num(&nth(&lst, usize(2))) == f64(30.0), "third");
+});
+
+test("a closure is a value and applies through apply_value", {
+  mut(s) := fresh();
+  eval(&mut s, &read("(define inc (lambda (x) (+ x 1)))"), usize(0));
+  closure := match(lookup(&s, usize(0), "inc"), .Some(v) => v, .None => Value.Nil);
+  args := read("(41)");
+  assert(num(&apply_value(&mut s, &closure, &args, usize(0))) == f64(42.0), "inc(41)");
+});

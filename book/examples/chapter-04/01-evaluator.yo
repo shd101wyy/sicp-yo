@@ -1,0 +1,434 @@
+// §4.1 — The metacircular evaluator.
+//
+// SICP's chapter 4 builds a Scheme interpreter. This program is that
+// interpreter in Yo: a Value type, an environment of frames, eval and apply,
+// and a table of primitives. It evaluates (+ 20 22) to 42, ((lambda (x)
+// (+ x 1)) 41) to 42, and a recursive factorial written in the interpreted
+// language.
+{ println } :: import("std/fmt");
+{ ArrayList } :: import("std/collections/array-list");
+{ HashMap } :: import("std/collections/hash-map");
+{ String } :: import("std/string");
+{ RefCell } :: import("std/sync/refcell");
+{ panic } :: import("std/assert");
+{ rune } :: import("std/string/rune");
+
+// #region value
+// §4.1.1 — what the interpreted language computes with. A Closure stores a
+// FRAME INDEX, not a frame: mutually recursive types are rejected, so the
+// evaluator's frame store is indexed by number.
+Value :: enum(
+  Num(value : f64),
+  Sym(name : String),
+  Bool(value : bool),
+  Nil,
+  Cons(car : Rc(Self), cdr : Rc(Self)),
+  Prim(index : usize),
+  Closure(params : Rc(ArrayList(String)), body : Rc(Self), frame : usize)
+);
+derive(Value, Clone);
+// #endregion value
+
+// #region store
+Frame :: struct(parent : Option(usize), vars : HashMap(String, Value));
+
+Store :: struct(frames : ArrayList(Frame));
+
+store_new :: (fn() -> Store)(Store(frames : ArrayList(Frame).new()));
+
+store_root :: (fn(s : &mut Store) -> usize)({
+  s.frames.push(Frame(parent : .None, vars : HashMap(String, Value).new()));
+  s.frames.len() - usize(1)
+});
+
+store_child :: (fn(s : &mut Store, parent : usize) -> usize)({
+  s.frames.push(Frame(parent : .Some(parent), vars : HashMap(String, Value).new()));
+  s.frames.len() - usize(1)
+});
+
+frame_define :: (fn(s : &mut Store, frame : usize, name : &str, v : Value) -> unit)({
+  s.frames(frame).vars.insert(String.from(name), v);
+});
+
+lookup :: (fn(s : &Store, frame : usize, name : &str) -> Option(Value))({
+  mut(at) := frame;
+  mut(found) := Option(Value).None;
+  mut(done) := false;
+  while(!done, {
+    got := s.frames(at).vars.get(name).cloned();
+    match(
+      got,
+      .Some(v) => {
+        found = .Some(v);
+        done = true;
+      },
+      .None => match(
+        s.frames(at).parent,
+        .Some(p) => {
+          at = p;
+        },
+        .None => {
+          done = true;
+        }
+      )
+    );
+  });
+  found
+});
+// #endregion store
+
+// #region prim
+// §4.1.4 — a primitive is an INDEX into a table, so no host closure lives in
+// the interpreted language's data. That is the chapter's data abstraction.
+BinOp :: enum(Add, Sub, Mul, Div, Lt, Gt, Eq);
+
+prim_of :: (fn(i : usize) -> BinOp)(
+  match(
+    i,
+    usize(0) => BinOp.Add,
+    usize(1) => BinOp.Sub,
+    usize(2) => BinOp.Mul,
+    usize(3) => BinOp.Div,
+    usize(4) => BinOp.Lt,
+    usize(5) => BinOp.Gt,
+    _ => BinOp.Eq
+  )
+);
+
+number_of :: (fn(v : &Value) -> f64)(match(v, .Num(n) => n.*, _ => panic("expected a number")));
+
+prim_apply :: (fn(index : usize, args : &ArrayList(Value)) -> Value)({
+  a := number_of(&args(usize(0)));
+  b := number_of(&args(usize(1)));
+  match(
+    prim_of(index),
+    .Add => Value.Num(value : (a + b)),
+    .Sub => Value.Num(value : (a - b)),
+    .Mul => Value.Num(value : (a * b)),
+    .Div => Value.Num(value : (a / b)),
+    .Lt => Value.Bool(value : (a < b)),
+    .Gt => Value.Bool(value : (a > b)),
+    .Eq => Value.Bool(value : (a == b))
+  )
+});
+// #endregion prim
+
+// #region eval
+eval :: (fn(s : &mut Store, v : &Value, frame : usize) -> Value)(
+  match(
+    v,
+    .Num(_) => v.clone(),
+    .Bool(_) => v.clone(),
+    .Nil => Value.Nil,
+    .Prim(_) => v.clone(),
+    .Sym(name) => match(lookup(s, frame, name.*.as_str()), .Some(got) => got, .None => Value.Nil),
+    .Cons(head, rest) => {
+      callee := eval(s, &head.*.*, frame);
+      cond(
+        is_form(&head.*.*, "if") => eval_if(s, &rest.*.*, frame),
+        is_form(&head.*.*, "lambda") => eval_lambda(&rest.*.*, frame),
+        is_form(&head.*.*, "quote") => quote(&rest.*.*),
+        is_form(&head.*.*, "define") => eval_define(s, &rest.*.*, frame),
+        is_form(&head.*.*, "set!") => eval_set(s, &rest.*.*, frame),
+        true => apply_value(s, &callee, &rest.*.*, frame)
+      )
+    },
+    .Closure(_, _, _) => v.clone()
+  )
+);
+
+is_form :: (fn(v : &Value, name : &str) -> bool)(
+  match(v, .Sym(s) => (s.*.as_str() == name.*), _ => false)
+);
+
+quote :: (fn(rest : &Value) -> Value)(match(rest, .Cons(first, _) => first.*.*.clone(), _ => Value.Nil));
+
+eval_if :: (fn(s : &mut Store, args : &Value, frame : usize) -> Value)({
+  predicate := eval(s, &nth(args, usize(0)), frame);
+  cond(
+    is_truthy(&predicate) => eval(s, &nth(args, usize(1)), frame),
+    true => eval(s, &nth(args, usize(2)), frame)
+  )
+});
+
+eval_lambda :: (fn(args : &Value, frame : usize) -> Value)(
+  Value.Closure(
+    params : Rc.new(params_of(&nth(args, usize(0)))),
+    body : Rc.new(nth(args, usize(1))),
+    frame : frame
+  )
+);
+
+eval_define :: (fn(s : &mut Store, args : &Value, frame : usize) -> Value)({
+  name := match(nth(args, usize(0)), .Sym(n) => n, _ => panic("define needs a symbol"));
+  val := eval(s, &nth(args, usize(1)), frame);
+  frame_define(s, frame, name.as_str(), val.clone());
+  val
+});
+
+eval_set :: (fn(s : &mut Store, args : &Value, frame : usize) -> Value)({
+  name := match(nth(args, usize(0)), .Sym(n) => n, _ => panic("set! needs a symbol"));
+  val := eval(s, &nth(args, usize(1)), frame);
+  mut(at) := frame;
+  mut(done) := false;
+  while(!done, {
+    if(s.frames(at).vars.get(name.as_str()).is_some(), {
+      s.frames(at).vars.insert(name.clone(), val.clone());
+      done = true;
+    }, match(
+      s.frames(at).parent,
+      .Some(p) => {
+        at = p;
+      },
+      .None => {
+        done = true;
+      }
+    ));
+  });
+  val
+});
+// #endregion eval
+
+// #region apply
+apply_value :: (fn(s : &mut Store, callee : &Value, args : &Value, frame : usize) -> Value)(
+  match(
+    callee,
+    .Prim(index) => prim_apply(index.*, &arg_list(s, args, frame)),
+    .Closure(params, body, closure_frame) => {
+      call_frame := store_child(s, closure_frame.*);
+      bind_args(s, &params.*.*, args, call_frame, frame);
+      eval(s, &body.*.*, call_frame)
+    },
+    _ => Value.Nil
+  )
+);
+
+arg_list :: (fn(s : &mut Store, args : &Value, frame : usize) -> ArrayList(Value))({
+  mut(out) := ArrayList(Value).new();
+  mut(cur) := args.clone();
+  mut(done) := false;
+  while(!done, {
+    step := match(&cur, .Cons(_, rest) => Option(Value).Some(rest.*.*.clone()), _ => Option(Value).None);
+    match(
+      &cur,
+      .Nil => {
+        done = true;
+      },
+      .Cons(a, _) => {
+        out.push(eval(s, &a.*.*, frame));
+      },
+      other => {
+        out.push(eval(s, other, frame));
+        done = true;
+      }
+    );
+    match(
+      step,
+      .Some(next) => {
+        cur = next;
+      },
+      .None => {
+        done = true;
+      }
+    );
+  });
+  out
+});
+
+params_of :: (fn(lst : &Value) -> ArrayList(String))({
+  mut(out) := ArrayList(String).new();
+  mut(cur) := lst.clone();
+  mut(done) := false;
+  while(!done, {
+    nxt := match(&cur, .Cons(_, rest) => Option(Value).Some(rest.*.*.clone()), _ => Option(Value).None);
+    match(
+      &cur,
+      .Cons(a, _) => {
+        out.push(match(&a.*.*, .Sym(n) => n.*.clone(), _ => panic("a parameter must be a symbol")));
+      },
+      _ => {
+        done = true;
+      }
+    );
+    match(
+      nxt,
+      .Some(next) => {
+        cur = next;
+      },
+      .None => {
+        done = true;
+      }
+    );
+  });
+  out
+});
+
+bind_args :: (
+  fn(
+    s : &mut Store,
+    params : &ArrayList(String),
+    args : &Value,
+    frame : usize,
+    caller_frame : usize
+  ) -> unit
+)({
+  values := arg_list(s, args, caller_frame);
+  mut(i) := usize(0);
+  while(i < params.len(), {
+    frame_define(s, frame, params(i).as_str(), values(i).clone());
+    i = (i + usize(1));
+  });
+});
+
+nth :: (fn(lst : &Value, n : usize) -> Value)({
+  mut(cur) := lst.clone();
+  mut(k) := n;
+  while(k > usize(0), {
+    next := match(&cur, .Cons(_, rest) => rest.*.*.clone(), _ => Value.Nil);
+    cur = next;
+    k = (k - usize(1));
+  });
+  match(&cur, .Cons(first, _) => first.*.*.clone(), _ => Value.Nil)
+});
+
+is_truthy :: (fn(v : &Value) -> bool)(match(v, .Bool(b) => b.*, _ => true));
+// #endregion apply
+
+// #region reader
+// A reader: (+ 20 22) becomes a Value list. The cursor is one cell shared by
+// the recursive parser, which is a mut local's job in Scheme and a cell's here.
+Reader :: struct(tokens : ArrayList(String), pos : Rc(RefCell(usize)));
+
+read :: (fn(src : &str) -> Value)({
+  r := Reader(tokens : tokenize(src), pos : Rc.new(RefCell(usize).new(usize(0))));
+  read_expr(&r)
+});
+
+tokenize :: (fn(src : &str) -> ArrayList(String))({
+  mut(out) := ArrayList(String).new();
+  mut(cur) := String.from("");
+  mut(i) := usize(0);
+  bytes := src.as_bytes();
+  while(i < bytes.len(), {
+    c := bytes(i);
+    is_paren := ((c == u8(40)) || (c == u8(41)));
+    is_space := ((c == u8(32)) || ((c == u8(10)) || (c == u8(9))));
+    if(is_paren || is_space, {
+      if(cur.len() > usize(0), {
+        out.push(cur.clone());
+        cur = String.from("");
+      });
+      if(is_paren, {
+        out.push(String.from(if(c == u8(40), "(", ")")));
+      });
+    }, {
+      cur.push(rune(char : u32(c)));
+    });
+    i = (i + usize(1));
+  });
+  if(cur.len() > usize(0), {
+    out.push(cur);
+  });
+  out
+});
+
+is_number_token :: (fn(tok : &String) -> bool)(
+  (tok.len() > usize(0)) && {
+    first := tok.as_str().as_bytes()(usize(0));
+    (first >= u8(48)) && (first <= u8(57))
+  }
+);
+
+parse_number :: (fn(tok : &String) -> f64)(
+  match(tok.parse(f64), .Ok(parsed) => parsed, .Err(_) => f64(0.0))
+);
+
+next_token :: (fn(r : &Reader) -> String)({
+  tok := r.tokens(r.pos.*.with(pos => pos.*)).clone();
+  r.pos.*.with_mut(pos => {
+    pos.* = (pos.* + usize(1));
+  });
+  tok
+});
+
+at_paren :: (fn(r : &Reader, which : &str) -> bool)({
+  here := r.pos.*.with(pos => pos.*);
+  (here < r.tokens.len()) && (r.tokens(here).as_str() == which.*)
+});
+
+read_expr :: (fn(r : &Reader) -> Value)(
+  cond(
+    at_paren(r, "(") => read_list(r),
+    true => {
+      tok := next_token(r);
+      cond(is_number_token(&tok) => Value.Num(value : parse_number(&tok)), true => Value.Sym(name : tok))
+    }
+  )
+);
+
+read_list :: (fn(r : &Reader) -> Value)({
+  next_token(r);
+  mut(items) := ArrayList(Value).new();
+  mut(done) := false;
+  while(!done, {
+    if(at_paren(r, ")"), {
+      next_token(r);
+      done = true;
+    }, {
+      items.push(read_expr(r));
+    });
+  });
+  list_of(&items)
+});
+
+list_of :: (fn(items : &ArrayList(Value)) -> Value)({
+  mut(result) := Value.Nil;
+  mut(i) := items.len();
+  while(i > usize(0), {
+    i = (i - usize(1));
+    result = Value.Cons(car : Rc.new(items(i).clone()), cdr : Rc.new(result));
+  });
+  result
+});
+// #endregion reader
+
+num :: (fn(v : &Value) -> f64)(match(v, .Num(n) => n.*, _ => f64(-1.0)));
+
+// expect: 42
+// expect: 42
+// expect: 10
+// expect: 25
+// expect: 120
+main :: (fn() -> unit)({
+  mut(s) := store_new();
+  root := store_root(&mut s);
+  frame_define(&mut s, root, "+", Value.Prim(index : usize(0)));
+  frame_define(&mut s, root, "-", Value.Prim(index : usize(1)));
+  frame_define(&mut s, root, "*", Value.Prim(index : usize(2)));
+  frame_define(&mut s, root, "<", Value.Prim(index : usize(4)));
+
+  // §4.1.1's first evaluations.
+  println(`${num(&eval(&mut s, &read("(+ 20 22)"), root))}`);
+  println(`${num(&eval(&mut s, &read("((lambda (x) (+ x 1)) 41)"), root))}`);
+
+  // §4.1.6: the same evaluator, with the interpreted language's own `define`.
+  println(`${num(&eval(&mut s, &read("(if (< 1 2) 10 20)"), root))}`);
+
+  mut(s2) := store_new();
+  root2 := store_root(&mut s2);
+  frame_define(&mut s2, root2, "+", Value.Prim(index : usize(0)));
+  frame_define(&mut s2, root2, "-", Value.Prim(index : usize(1)));
+  frame_define(&mut s2, root2, "*", Value.Prim(index : usize(2)));
+  frame_define(&mut s2, root2, "<", Value.Prim(index : usize(4)));
+  eval(&mut s2, &read("(define x 5)"), root2);
+  println(`${num(&eval(&mut s2, &read("(* x x)"), root2))}`);
+
+  // A recursive factorial written IN the interpreted language.
+  eval(
+    &mut s2,
+    &read("(define fact (lambda (n) (if (< n 2) 1 (* n (fact (- n 1))))))"),
+    root2
+  );
+  println(`${num(&eval(&mut s2, &read("(fact 5)"), root2))}`);
+});
+export(main);

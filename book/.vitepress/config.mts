@@ -12,12 +12,14 @@ const chapters = [
   { text: 'Chapter 1 — Building Abstractions with Procedures', link: '/chapter-01' },
   { text: 'Chapter 2 — Building Abstractions with Data', link: '/chapter-02' },
   { text: 'Chapter 3 — Modularity, Objects, and State', link: '/chapter-03' },
+  { text: 'Chapter 4 — Metalinguistic Abstraction', link: '/chapter-04' },
 ]
 
 const zhChapters = [
   { text: '第一章 —— 用过程构建抽象', link: '/zh-CN/chapter-01' },
   { text: '第二章 —— 用数据构建抽象', link: '/zh-CN/chapter-02' },
   { text: '第三章 —— 模块化、对象与状态', link: '/zh-CN/chapter-03' },
+  { text: '第四章 —— 元语言抽象', link: '/zh-CN/chapter-04' },
 ]
 
 export default defineConfig({
