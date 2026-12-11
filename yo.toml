@@ -1,0 +1,9 @@
+[package]
+name = "sicp-yo"
+version = "0.1.0"
+
+[modules]
+default = "src/lib.yo"
+
+[dependencies]
+# Add one with `yo add user/repo`, `yo add user/repo@^1.2` or `yo add ./path`.

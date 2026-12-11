@@ -1,0 +1,6 @@
+{ add } :: import("sicp-yo");
+{ assert } :: import("std/assert");
+
+test("add sums two integers", {
+  assert(add(2, 3) == 5, "add(2, 3) should be 5");
+});

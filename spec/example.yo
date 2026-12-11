@@ -1,0 +1,26 @@
+// A seed LAW: a claim stated OUTSIDE the code it is about, proved from
+// the callee's CONTRACT (requires/ensures) alone — never from its body.
+// It keeps yo verify ./spec --strict green on a fresh project; replace it
+// with laws about your own code. The bounds are not decoration: a law
+// sees only what the callee's ensures states, so an unbounded
+// non-negative cannot be doubled without overflow.
+pragma(Pragma.Verify);
+
+absolute :: (
+  fn(
+    x : i32,
+    requires((x > i32(-1000)) && (x < i32(1000))),
+    ensures((r >= i32(0)) && (r < i32(1000)))
+  ) -> (r : i32)
+)(cond((x >= i32(0)) => x, true => -x));
+
+// LAW: doubling an absolute value over the contracted domain stays
+// non-negative. The law's own requires discharges absolute's at the call
+// site.
+doubled_nonneg :: law(
+  fn(
+    x : i32,
+    requires((x > i32(-1000)) && (x < i32(1000))),
+    ensures((absolute(x) + absolute(x)) >= i32(0))
+  ) -> unit
+);
