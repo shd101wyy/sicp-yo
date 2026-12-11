@@ -1,0 +1,89 @@
+// §3.1.1 — Local state, and `make-account`.
+//
+// The account is one `Rc(RefCell(i64))` shared by every handle; withdrawing and
+// depositing both write it, and two accounts are two cells.
+{ println } :: import("std/fmt");
+{ RefCell } :: import("std/sync/refcell");
+
+// #region cell
+// A cell is the Yo spelling of a `set!`-able variable: one shared place,
+// read with `.with` and written with `.with_mut`.
+Cell :: Rc(RefCell(i64));
+
+new_cell :: (fn(v : i64) -> Cell)(Rc.new(RefCell(i64).new(v)));
+
+cell_get :: (fn(c : &Cell) -> i64)(c.*.*.with(v => v.*));
+
+cell_set :: (fn(c : &Cell, v : i64) -> unit)({
+  c.*.*.with_mut(slot => {
+    slot.* = v;
+  });
+});
+// #endregion cell
+
+// #region account
+Message :: enum(Withdraw(amount : i64), Deposit(amount : i64), Balance);
+
+make_account :: (fn(balance : i64) -> Impl(Fn(m : Message) -> i64))({
+  cell := new_cell(balance);
+  { cell }(m : Message) => match(
+    m,
+    .Withdraw(amount) => {
+      cell_set(&cell, cell_get(&cell) - amount);
+      cell_get(&cell)
+    },
+    .Deposit(amount) => {
+      cell_set(&cell, cell_get(&cell) + amount);
+      cell_get(&cell)
+    },
+    .Balance => cell_get(&cell)
+  )
+});
+// #endregion account
+
+// #region withdraw
+// §3.1.3 — the book's accumulator: `withdraw` says "Insufficient funds" and
+// leaves the balance alone when the amount is too large.
+make_withdraw :: (fn(balance : i64) -> Impl(Fn(amount : i64) -> i64))({
+  cell := new_cell(balance);
+  { cell }(amount : i64) => {
+    next := (cell_get(&cell) - amount);
+    cond(
+      (next < i64(0)) => {
+        println(`Insufficient funds`);
+        cell_get(&cell)
+      },
+      true => {
+        cell_set(&cell, next);
+        next
+      }
+    )
+  }
+});
+// #endregion withdraw
+
+// expect: 50
+// expect: -10
+// expect: 30
+// expect: 30
+// expect: 70
+// expect: 40
+// expect: 10
+// expect: Insufficient funds
+// expect: 10
+// expect: 10
+main :: (fn() -> unit)({
+  acct := make_account(i64(100));
+  println(`${acct(Message.Withdraw(amount : i64(50)))}`);
+  println(`${acct(Message.Withdraw(amount : i64(60)))}`);
+  println(`${acct(Message.Deposit(amount : i64(40)))}`);
+  println(`${acct(Message.Balance)}`);
+
+  mut(w) := make_withdraw(i64(100));
+  println(`${w(i64(30))}`);
+  println(`${w(i64(30))}`);
+  println(`${w(i64(30))}`);
+  println(`${w(i64(30))}`);
+  println(`${w(i64(0))}`);
+});
+export(main);

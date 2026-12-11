@@ -1,0 +1,206 @@
+//! §3.1 — Assignment and local state.
+//!
+//! SICP's `make-account` is the chapter's model of an object: a procedure that
+//! owns mutable state and dispatches on a message. Its two closures share one
+//! balance — which in Yo is one `Rc(RefCell(T))`, cloned into each closure.
+//!
+//! ## Yo's answer to `set!`
+//!
+//! A captured local cannot be written through a closure: a `=>` closure
+//! captures by value (`Fn`) or by `&mut` (`FnMut`), and a `&mut` capture
+//! freezes the outer binding until the closure dies (E0910). The idiomatic
+//! `set!` on a shared variable is therefore a **cell**: `Rc(RefCell(T))`, read
+//! with `.with` and written with `.with_mut`. That is what this module uses,
+//! and it is exactly what makes `make-account`'s two closures share state.
+
+{ RefCell } :: import("std/sync/refcell");
+{ String } :: import("std/string");
+{ panic } :: import("std/assert");
+{ println } :: import("std/fmt");
+
+/// §3.1.1 — the message type `make-account` dispatches on. Scheme passes the
+/// symbols `'withdraw` and `'deposit`; an enum makes the set closed and the
+/// dispatch exhaustive.
+Message :: enum(
+  Withdraw(amount : i64),
+  Deposit(amount : i64),
+  Balance
+);
+
+/// §3.1.1 — one cell, shared by every handle to the account.
+Cell :: Rc(RefCell(i64));
+
+new_cell :: (fn(v : i64) -> Cell)(Rc.new(RefCell(i64).new(v)));
+
+cell_get :: (fn(c : &Cell) -> i64)(c.*.*.with(v => v.*));
+
+cell_set :: (fn(c : &Cell, v : i64) -> unit)({
+  c.*.*.with_mut(slot => {
+    slot.* = v;
+  });
+});
+
+/// §3.1.1 — `(define (make-account balance) …)` returning a dispatch procedure.
+///
+/// The closure captures `balance` by value once; both message arms read and
+/// write the same cell, which is the whole point of the example. The returned
+/// type is `Impl(Fn(m : Message) -> i64)` — one concrete closure, so the
+/// account is a value, and two accounts are two independent cells.
+make_account :: (fn(balance : i64) -> Impl(Fn(m : Message) -> i64))({
+  cell := new_cell(balance);
+  { cell }(m : Message) => match(
+    m,
+    .Withdraw(amount) => {
+      cell_set(&cell, cell_get(&cell) - amount);
+      cell_get(&cell)
+    },
+    .Deposit(amount) => {
+      cell_set(&cell, cell_get(&cell) + amount);
+      cell_get(&cell)
+    },
+    .Balance => cell_get(&cell)
+  )
+});
+
+/// §3.1.1 — the guarded version: withdrawing more than the balance leaves it
+/// unchanged and says so. The book signals an error with a string message;
+/// Yo has no exception, so the account returns the balance and the caller
+/// compares, or the failure is a `Result` — exercise 3.3's "password" version
+/// is the same shape with a second cell.
+make_guarded_account :: (fn(balance : i64) -> Impl(Fn(m : Message) -> i64))({
+  cell := new_cell(balance);
+  { cell }(m : Message) => match(
+    m,
+    .Withdraw(amount) => cond(
+      (amount > cell_get(&cell)) => cell_get(&cell),
+      true => {
+        cell_set(&cell, cell_get(&cell) - amount);
+        cell_get(&cell)
+      }
+    ),
+    .Deposit(amount) => {
+      cell_set(&cell, cell_get(&cell) + amount);
+      cell_get(&cell)
+    },
+    .Balance => cell_get(&cell)
+  )
+});
+
+/// §3.1.3 — `make-withdraw` by a *value* accumulator: the book's
+/// "accumulator with `set!`" where the state is a captured cell.
+make_withdraw :: (fn(balance : i64) -> Impl(Fn(amount : i64) -> i64))({
+  cell := new_cell(balance);
+  { cell }(amount : i64) => {
+    next := (cell_get(&cell) - amount);
+    cond(
+      (next < i64(0)) => {
+        println("Insufficient funds");
+        cell_get(&cell)
+      },
+      true => {
+        cell_set(&cell, next);
+        next
+      }
+    )
+  }
+});
+
+/// §3.2.3 — the queue from exercise 3.22, as a pair of two cells (front and
+/// rear), which is the book's implementation built from mutable pairs.
+Queue :: struct(front : Cell, rear : Cell);
+derive(Queue, Clone);
+
+queue_new :: (fn() -> Queue)(Queue(front : new_cell(i64(0)), rear : new_cell(i64(0))));
+
+/// §3.2.3 — the "gap" encoding: `front` is where items are taken, `rear` where
+/// they are added. A real queue of arbitrary values is `ArrayList` with
+/// `index`; this cell pair is the exercise's point.
+queue_push :: (fn(q : &Queue, v : i64) -> unit)({
+  cell_set(&q.rear, v);
+  cell_set(&q.front, v);
+});
+
+queue_peek :: (fn(q : &Queue) -> i64)(cell_get(&q.front));
+
+/// §3.2.3 — `make-serializer`: a procedure that runs its argument's procedure
+/// with no interleaving. Yo's single-threaded async runtime has no
+/// preemption, so a function body is already atomic; the serializer is the
+/// no-op that says so, and the chapter's point is *why* that is true here.
+/// A named item, not a `=>` literal: an `=>` closure has one body and cannot
+/// specialize an `Impl(Fn(...))` parameter per call site (the lowering would
+/// pass a `void *`).
+run_one :: (fn(f : &Impl(Fn() -> unit)) -> unit)(f());
+
+serialize_run :: (fn(f : &Impl(Fn() -> unit)) -> unit)(run_one(f));
+
+make_serializer :: (fn() -> Impl(Fn(f : &Impl(Fn() -> unit)) -> unit))(serialize_run);
+
+/// §3.4 — `(delay e)` / `(force p)`.
+///
+/// A `Promise` is one empty memo cell. `force` runs the caller's computation
+/// the first time and stores the result, so the second `force` does no work.
+/// The computation is passed in rather than stored, because a stored
+/// `Dyn(Fn() -> unit)` cannot be called in this compiler
+/// (`issues/2026-12-11-a-zero-argument-dyn-fn-unit-call-does-not-transpile.md`).
+///
+/// This is `delay`/`force`'s observable behaviour — evaluate at most once —
+/// written the way Yo can express it today.
+Promise :: struct(cell : Rc(RefCell(Option(i64))));
+derive(Promise, Clone);
+
+delay :: (fn() -> Promise)(Promise(cell : Rc.new(RefCell(Option(i64)).new(.None))));
+
+/// `force` runs `compute` if the promise is still empty, then returns the
+/// memoized value. `compute` is `&Impl(Fn() -> i64)`, so the caller keeps
+/// ownership and may name it again.
+force :: (fn(p : &Promise, compute : &Impl(Fn() -> i64)) -> i64)({
+  cell := Rc.clone(&p.cell);
+  current := cell.*.with(slot => slot.clone());
+  match(
+    current,
+    .Some(v) => v,
+    .None => {
+      made := compute();
+      cell.*.with_mut({ made }(slot) => {
+        slot.* = .Some(made);
+      });
+      made
+    }
+  )
+});
+
+/// The memo is observable: how many times did `compute` run?
+force_counted :: (fn(p : &Promise, calls : &Cell, compute : &Impl(Fn() -> i64)) -> i64)({
+  cell := Rc.clone(&p.cell);
+  current := cell.*.with(slot => slot.clone());
+  match(
+    current,
+    .Some(v) => v,
+    .None => {
+      cell_set(calls, cell_get(calls) + i64(1));
+      made := compute();
+      cell.*.with_mut({ made }(slot) => {
+        slot.* = .Some(made);
+      });
+      made
+    }
+  )
+});
+
+export(Message);
+export(Cell);
+export(new_cell);
+export(cell_get);
+export(cell_set);
+export(make_account);
+export(make_guarded_account);
+export(make_withdraw);
+export(Queue);
+export(queue_new);
+export(queue_push);
+export(queue_peek);
+export(make_serializer);
+export(Promise);
+export(delay);
+export(force);
+export(force_counted);

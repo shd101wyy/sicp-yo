@@ -1,0 +1,23 @@
+_(assert : assert) :: import("std/assert");
+_(String : String) :: import("std/string");
+_(Message : Message, Queue : Queue, Thunk : Thunk, cell_get : cell_get, cell_set : cell_set, force : force, make_account : make_account, make_guarded_account : make_guarded_account, make_withdraw : make_withdraw, new_cell : new_cell, new_thunk : new_thunk, queue_new : queue_new, queue_peek : queue_peek, queue_push : queue_push) :: import("sicp-yo/chapter-03/state");
+();
+_yo_batch_env :: import("std/env");
+main :: (fn(io : Io) -> unit)({
+  _yo_batch_io := io;
+  match(_yo_batch_env.env.var("YO_TEST_INDEX"),
+    .Ok(_yo_test_idx) => cond(
+      (_yo_test_idx == `0`) => { begin(c := new_cell(i64(10)), assert(cell_get(&(c)) == i64(10), "initial"), cell_set(&(c), i64(20)), assert(cell_get(&(c)) == i64(20), "written"), other := (Rc.clone)(&(c)), cell_set(&(other), i64(30)), assert(cell_get(&(c)) == i64(30), "both handles see the write"), ()); },
+      (_yo_test_idx == `1`) => { begin(acct := make_account(i64(100)), assert(acct((Message.Withdraw)(amount : i64(50))) == i64(50), "100 - 50"), assert(acct((Message.Withdraw)(amount : i64(60))) == i64(-(10)), "50 - 60"), assert(acct((Message.Deposit)(amount : i64(40))) == i64(30), "-10 + 40"), ()); },
+      (_yo_test_idx == `2`) => { begin(a := make_account(i64(100)), b := make_account(i64(100)), a((Message.Withdraw)(amount : i64(40))), assert(b((Message.Balance)) == i64(100), "b is untouched"), assert(a((Message.Balance)) == i64(60), "a changed"), ()); },
+      (_yo_test_idx == `3`) => { begin(acct := make_guarded_account(i64(100)), assert(acct((Message.Withdraw)(amount : i64(150))) == i64(100), "refused"), assert(acct((Message.Deposit)(amount : i64(30))) == i64(130), "still usable"), ()); },
+      (_yo_test_idx == `4`) => { begin(w := make_withdraw(i64(100)), assert(w(i64(30)) == i64(70), "70"), assert(w(i64(30)) == i64(40), "40"), assert(w(i64(30)) == i64(10), "10"), assert(w(i64(30)) == i64(10), "Insufficient funds"), ()); },
+      (_yo_test_idx == `5`) => { begin(t := new_thunk(i64(42)), assert(force(&(t)) == i64(42), "forced"), assert(force(&(t)) == i64(42), "memoized"), ()); },
+      (_yo_test_idx == `6`) => { begin(q := queue_new(), queue_push(&(q), i64(7)), assert(queue_peek(&(q)) == i64(7), "front"), ()); },
+      true => __yo_panic("yo test: YO_TEST_INDEX names no test in this batch")
+    ),
+    .Err(_) => __yo_panic("yo test: YO_TEST_INDEX is not set (this runtime did not forward the environment), so no test ran")
+  );
+});
+export(main);
+// yo-batch-minted: 

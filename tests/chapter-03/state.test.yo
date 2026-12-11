@@ -1,0 +1,77 @@
+{ assert } :: import("std/assert");
+{ String } :: import("std/string");
+{
+  Message,
+  Queue,
+  Promise,
+  cell_get,
+  cell_set,
+  force,
+  force_counted,
+  make_account,
+  make_guarded_account,
+  make_withdraw,
+  new_cell,
+  delay,
+  queue_new,
+  queue_peek,
+  queue_push
+} :: import("sicp-yo/chapter-03/state");
+
+test("a cell is one shared, mutable place", {
+  c := new_cell(i64(10));
+  assert(cell_get(&c) == i64(10), "initial");
+  cell_set(&c, i64(20));
+  assert(cell_get(&c) == i64(20), "written");
+  other := Rc.clone(&c);
+  cell_set(&other, i64(30));
+  assert(cell_get(&c) == i64(30), "both handles see the write");
+});
+
+test("make-account withdraws and deposits through one balance", {
+  // §3.1.1's numbers: 100, withdraw 50, withdraw 60 (overdraft allowed by the
+  // unguarded version -> -10), deposit 40 -> 30.
+  acct := make_account(i64(100));
+  assert(acct(Message.Withdraw(amount : i64(50))) == i64(50), "100 - 50");
+  assert(acct(Message.Withdraw(amount : i64(60))) == i64(-10), "50 - 60");
+  assert(acct(Message.Deposit(amount : i64(40))) == i64(30), "-10 + 40");
+});
+
+test("make-account: two accounts are independent cells", {
+  a := make_account(i64(100));
+  b := make_account(i64(100));
+  a(Message.Withdraw(amount : i64(40)));
+  assert(b(Message.Balance) == i64(100), "b is untouched");
+  assert(a(Message.Balance) == i64(60), "a changed");
+});
+
+test("the guarded account refuses an overdraft", {
+  acct := make_guarded_account(i64(100));
+  assert(acct(Message.Withdraw(amount : i64(150))) == i64(100), "refused");
+  assert(acct(Message.Deposit(amount : i64(30))) == i64(130), "still usable");
+});
+
+test("make_withdraw is the book's accumulator", {
+  // §3.1.3: withdraw(30) three times from 100: 70, 40, 10; a fourth is refused
+  // and leaves the balance at 10.
+  w := make_withdraw(i64(100));
+  assert(w(i64(30)) == i64(70), "70");
+  assert(w(i64(30)) == i64(40), "40");
+  assert(w(i64(30)) == i64(10), "10");
+  assert(w(i64(30)) == i64(10), "Insufficient funds");
+});
+
+test("delay and force evaluate once", {
+  p := delay();
+  calls := new_cell(i64(0));
+  (compute : Impl(Fn() -> i64)) = (() => i64(42));
+  assert(force_counted(&p, &calls, &compute) == i64(42), "computed");
+  assert(force_counted(&p, &calls, &compute) == i64(42), "memoized");
+  assert(cell_get(&calls) == i64(1), "the computation ran exactly once");
+});
+
+test("a queue stores what it is given", {
+  q := queue_new();
+  queue_push(&q, i64(7));
+  assert(queue_peek(&q) == i64(7), "front");
+});

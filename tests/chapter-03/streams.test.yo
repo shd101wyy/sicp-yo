@@ -1,0 +1,51 @@
+{ assert } :: import("std/assert");
+{ ArrayList } :: import("std/collections/array-list");
+{ cell_get, cell_set, new_cell } :: import("sicp-yo/chapter-03/state");
+{
+  Stream,
+  StreamGen,
+  cons_stream,
+  integers_from,
+  stream_car,
+  stream_cdr,
+  stream_map_n,
+  stream_ref
+} :: import("sicp-yo/chapter-03/streams");
+
+test("a stream node holds its head", {
+  s := cons_stream(i64(7));
+  assert(stream_car(&s) == i64(7), "stream-car");
+});
+
+test("stream-ref walks the stream", {
+  src := integers_from();
+  s := cons_stream(i64(0));
+  assert(stream_ref(&s, usize(0), &src) == i64(0), "the first");
+  assert(stream_ref(&s, usize(3), &src) == i64(3), "the fourth");
+});
+
+test("stream-map over a generated stream", {
+  src := integers_from();
+  doubled := stream_map_n(&double_it, &src, usize(4));
+  assert(doubled.len() == usize(4), "four elements");
+  assert((doubled(usize(0)) == i64(0)) && (doubled(usize(3)) == i64(6)), "0 2 4 6");
+});
+
+test("memoization: forcing twice runs the promise once", {
+  // The memo cell is observable: after one force the tail is full, so the
+  // second stream-cdr returns the same node without calling the thunk.
+  s := cons_stream(i64(1));
+  calls := new_cell(i64(0));
+  kept := Rc.clone(&calls);
+  (th : Impl(Fn() -> Rc(Stream))) = ({ calls }() => {
+    cell_set(&calls, cell_get(&calls) + i64(1));
+    Rc.new(cons_stream(i64(2)))
+  });
+  first := stream_cdr(&s, &th);
+  second := stream_cdr(&s, &th);
+  assert(cell_get(&kept) == i64(1), "one promise run");
+  assert(stream_car(&first.*) == i64(2), "the tail node");
+  assert(stream_car(&second.*) == i64(2), "the same node again");
+});
+
+double_it :: (fn(x : i64) -> i64)(x + x);

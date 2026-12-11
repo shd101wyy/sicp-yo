@@ -1,0 +1,146 @@
+// §3.4–3.5 — `delay`/`force`, and streams.
+//
+// §3.4's promise memoizes a computation; §3.5's stream is a promise for the
+// tail. Yo's promise takes its computation as a parameter rather than storing
+// it, because a stored zero-argument `Dyn(Fn() -> unit)` cannot be called in
+// this compiler; the observable behaviour — evaluate at most once — is the
+// same, and `force_counted` shows it.
+{ println } :: import("std/fmt");
+{ ArrayList } :: import("std/collections/array-list");
+{ RefCell } :: import("std/sync/refcell");
+
+// #region delay
+Promise :: struct(cell : Rc(RefCell(Option(i64))));
+derive(Promise, Clone);
+
+delay :: (fn() -> Promise)(Promise(cell : Rc.new(RefCell(Option(i64)).new(.None))));
+
+// #region force
+force :: (fn(p : &Promise, compute : &Impl(Fn() -> i64)) -> i64)({
+  cell := Rc.clone(&p.cell);
+  current := cell.*.with(slot => slot.clone());
+  match(
+    current,
+    .Some(v) => v,
+    .None => {
+      made := compute();
+      cell.*.with_mut({ made }(slot) => {
+        slot.* = .Some(made);
+      });
+      made
+    }
+  )
+});
+
+// The memo is observable: `calls` counts how often the computation ran.
+force_counted :: (fn(p : &Promise, calls : &Cell, compute : &Impl(Fn() -> i64)) -> i64)({
+  cell := Rc.clone(&p.cell);
+  current := cell.*.with(slot => slot.clone());
+  match(
+    current,
+    .Some(v) => v,
+    .None => {
+      cell_set(calls, (cell_get(calls) + i64(1)));
+      made := compute();
+      cell.*.with_mut({ made }(slot) => {
+        slot.* = .Some(made);
+      });
+      made
+    }
+  )
+});
+// #endregion force
+// #endregion delay
+
+// #region cell
+Cell :: Rc(RefCell(i64));
+
+new_cell :: (fn(v : i64) -> Cell)(Rc.new(RefCell(i64).new(v)));
+
+cell_get :: (fn(c : &Cell) -> i64)(c.*.*.with(v => v.*));
+
+cell_set :: (fn(c : &Cell, v : i64) -> unit)({
+  c.*.*.with_mut(slot => {
+    slot.* = v;
+  });
+});
+// #endregion cell
+
+// #region stream
+// A stream node: its head, and a memo cell for its tail.
+Stream :: struct(head : i64, tail : Rc(RefCell(Option(Rc(Self)))));
+derive(Stream, Clone);
+
+cons_stream :: (fn(head : i64) -> Stream)(
+  Stream(head : head, tail : Rc.new(RefCell(Option(Rc(Stream))).new(.None)))
+);
+
+// `stream-cdr` forces the promise once; the memo cell keeps the result.
+stream_cdr :: (fn(s : &Stream, thunk : &Impl(Fn() -> Rc(Stream))) -> Rc(Stream))({
+  existing := s.tail.*.with(slot => slot.clone());
+  match(
+    existing,
+    .Some(next) => next,
+    .None => {
+      made := thunk();
+      cell := Rc.clone(&s.tail);
+      cell.*.with_mut({ &made }(slot) => {
+        slot.* = .Some(Rc.clone(&made));
+      });
+      made.clone()
+    }
+  )
+});
+
+// `integers-from`: a generator handle, so a promise may capture it.
+StreamGen :: Rc(Dyn(Fn(n : i64) -> Rc(Stream)));
+
+integers_from :: (fn() -> StreamGen)({
+  (f : Impl(Fn(n : i64) -> Rc(Stream))) = (n => Rc.new(cons_stream(n)));
+  (g : StreamGen) = dyn(Rc.new(f));
+  g
+});
+// #endregion stream
+
+// #region take
+// The first `n` heads of a generated stream.
+take :: (fn(source : &StreamGen, n : usize) -> ArrayList(i64))({
+  mut(out) := ArrayList(i64).new();
+  mut(cur) := source.*.*(i64(0));
+  mut(k) := usize(0);
+  while(k < n, {
+    head := cur.*.head;
+    out.push(head);
+    (th : Impl(Fn() -> Rc(Stream))) = ({ source, head }() => source.*.*(head + i64(1)));
+    cur = stream_cdr(&cur.*, &th);
+    k = (k + usize(1));
+  });
+  out
+});
+// #endregion take
+
+// expect: 42
+// expect: 42
+// expect: 1
+// expect: 0
+// expect: 1
+// expect: 2
+// expect: 3
+// expect: 4
+main :: (fn() -> unit)({
+  p := delay();
+  calls := new_cell(i64(0));
+  (compute : Impl(Fn() -> i64)) = (() => i64(42));
+  println(`${force_counted(&p, &calls, &compute)}`);
+  println(`${force_counted(&p, &calls, &compute)}`);
+  println(`${cell_get(&calls)}`);
+
+  source := integers_from();
+  xs := take(&source, usize(5));
+  mut(i) := usize(0);
+  while(i < xs.len(), {
+    println(`${xs(i)}`);
+    i = (i + usize(1));
+  });
+});
+export(main);

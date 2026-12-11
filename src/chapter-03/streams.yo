@@ -1,0 +1,105 @@
+//! §3.5 — Streams.
+//!
+//! The book's streams are *delayed lists*: a stream is the head plus a promise
+//! for the rest, and forcing the promise memoizes it. In Yo a promise is one
+//! empty memo cell plus a thunk that fills it; the thunk comes from the caller
+//! because **a type cannot name a function that returns itself** (a "cyclic
+//! definition" at type-check time).
+//!
+//! The generator is threaded as `Rc(Dyn(Fn(n : i64) -> Rc(Stream)))`, not as
+//! `&Impl(Fn(...))`, for a compiler reason worth knowing: a closure whose
+//! capture list names a lent `&Impl(Fn(...))` parameter emits a `void **` slot
+//! that the C compiler rejects
+//! (`issues/2026-12-11-a-closure-capturing-a-lent-impl-fn-parameter-emits-void-star-star.md`
+//! in the Yo tree). `Dyn` has one boxed calling convention, so its capture is
+//! a plain payload — one indirect call per element is the price.
+
+{ RefCell } :: import("std/sync/refcell");
+{ ArrayList } :: import("std/collections/array-list");
+
+/// §3.5.1 — a stream node: its head, and a memo cell for its tail.
+///
+/// `.None` until the tail is forced; the tail's type names only `Rc(Self)`, so
+/// the definition stays acyclic.
+Stream :: struct(head : i64, tail : Rc(RefCell(Option(Rc(Self)))));
+derive(Stream, Clone);
+
+/// §3.5.1 — `(cons-stream a b)`: a node with an unforced tail.
+cons_stream :: (fn(head : i64) -> Stream)(
+  Stream(head : head, tail : Rc.new(RefCell(Option(Rc(Stream))).new(.None)))
+);
+
+/// §3.5.1 — `(stream-car s)`.
+stream_car :: (fn(s : &Stream) -> i64)(s.head);
+
+/// §3.5.1 — `(stream-cdr s)`: force the promise once, memoize the result.
+///
+/// The promise is supplied by the caller (`thunk`); it runs at most once,
+/// because a second call finds the memo cell full.
+stream_cdr :: (fn(s : &Stream, thunk : &Impl(Fn() -> Rc(Stream))) -> Rc(Stream))({
+  existing := s.tail.*.with(slot => slot.clone());
+  match(
+    existing,
+    .Some(next) => next,
+    .None => {
+      made := thunk();
+      cell := Rc.clone(&s.tail);
+      cell.*.with_mut({ &made }(slot) => {
+        slot.* = .Some(Rc.clone(made));
+      });
+      made.clone()
+    }
+  )
+});
+
+/// §3.5.1 — a generator: given an index, the node that starts there. This is
+/// the shape the book writes `(define (integers-from n) (cons-stream n …))`.
+StreamGen :: Rc(Dyn(Fn(n : i64) -> Rc(Stream)));
+
+/// §3.5.1 — `integers-from`, as a `Dyn` generator so a closure may capture it.
+integers_from :: (fn() -> StreamGen)({
+  (f : Impl(Fn(n : i64) -> Rc(Stream))) = (n => Rc.new(cons_stream(n)));
+  (g : StreamGen) = dyn(Rc.new(f));
+  g
+});
+
+/// §3.5.1 — `(stream-ref s n)`. Each step forces the next node through the
+/// generator; the promise closes over the generator handle (`Dyn`, so the
+/// capture is a plain payload) and the current index.
+stream_ref :: (fn(s : &Stream, n : usize, next : &StreamGen) -> i64)({
+  mut(cur) := s.clone();
+  mut(k) := usize(0);
+  while(k < n, {
+    head := cur.head;
+    (th : Impl(Fn() -> Rc(Stream))) = ({ next, head }() => next.*.*(head + i64(1)));
+    node := stream_cdr(&cur, &th);
+    cur = node.*.clone();
+    k = (k + usize(1));
+  });
+  cur.head
+});
+
+/// §3.5.2 — `stream-map` over the first `n` elements of a generated stream.
+stream_map_n :: (fn(f : &Impl(Fn(x : i64) -> i64), src : &StreamGen, n : usize) -> ArrayList(i64))({
+  mut(out) := ArrayList(i64).new();
+  mut(cur) := src.*.*(i64(0));
+  mut(k) := usize(0);
+  while(k < n, {
+    head := cur.*.head;
+    out.push(f(head));
+    (th : Impl(Fn() -> Rc(Stream))) = ({ src, head }() => src.*.*(head + i64(1)));
+    node := stream_cdr(&cur.*, &th);
+    cur = node;
+    k = (k + usize(1));
+  });
+  out
+});
+
+export(Stream);
+export(cons_stream);
+export(stream_car);
+export(stream_cdr);
+export(StreamGen);
+export(integers_from);
+export(stream_ref);
+export(stream_map_n);
