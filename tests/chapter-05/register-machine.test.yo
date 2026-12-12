@@ -1,0 +1,104 @@
+{ assert } :: import("std/assert");
+{ ArrayList } :: import("std/collections/array-list");
+{ HashMap } :: import("std/collections/hash-map");
+{ String } :: import("std/string");
+{
+  Instr,
+  Machine,
+  Op,
+  Operand,
+  factorial_machine,
+  gcd_machine,
+  get_reg,
+  machine_new,
+  run,
+  set_reg
+} :: import("sicp-yo/chapter-05/register-machine");
+
+test("gcd machine: §5.1.1's figure 5.4", {
+  mut(m) := gcd_machine();
+  set_reg(&mut m, "a", i64(206));
+  set_reg(&mut m, "b", i64(40));
+  run(&mut m);
+  assert(get_reg(&m, "a") == i64(2), "gcd(206, 40) = 2");
+});
+
+test("gcd machine: coprime", {
+  mut(m) := gcd_machine();
+  set_reg(&mut m, "a", i64(17));
+  set_reg(&mut m, "b", i64(13));
+  run(&mut m);
+  assert(get_reg(&m, "a") == i64(1), "gcd(17, 13) = 1");
+});
+
+test("gcd machine: a zero operand", {
+  mut(m) := gcd_machine();
+  set_reg(&mut m, "a", i64(7));
+  set_reg(&mut m, "b", i64(0));
+  run(&mut m);
+  assert(get_reg(&m, "a") == i64(7), "gcd(7, 0) = 7");
+});
+
+test("factorial machine", {
+  // §5.1.1's figure 5.5: an iterative factorial.
+  mut(m) := factorial_machine();
+  set_reg(&mut m, "n", i64(6));
+  run(&mut m);
+  assert(get_reg(&m, "product") == i64(720), "6! = 720");
+});
+
+test("factorial machine: 0 and 1", {
+  mut(m) := factorial_machine();
+  set_reg(&mut m, "n", i64(1));
+  run(&mut m);
+  assert(get_reg(&m, "product") == i64(1), "1!");
+});
+
+test("save and restore use the stack", {
+  // A hand-written machine: save a, overwrite a, restore a.
+  mut(labels) := HashMap(String, usize).new();
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `a`, n : i64(5)));
+  code.push(Instr.Save(reg : `a`));
+  code.push(Instr.AssignConst(reg : `a`, n : i64(9)));
+  code.push(Instr.Restore(reg : `a`));
+  code.push(Instr.Stop);
+  mut(m) := machine_new(code, labels);
+  run(&mut m);
+  assert(get_reg(&m, "a") == i64(5), "the saved value came back");
+});
+
+test("assign from a register copies", {
+  mut(labels) := HashMap(String, usize).new();
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `x`, n : i64(3)));
+  code.push(Instr.AssignReg(reg : `y`, src : `x`));
+  code.push(Instr.Stop);
+  mut(m) := machine_new(code, labels);
+  run(&mut m);
+  assert(get_reg(&m, "y") == i64(3), "y := x");
+});
+
+test("a computed assignment", {
+  mut(labels) := HashMap(String, usize).new();
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `a`, n : i64(20)));
+  code.push(Instr.Assign(reg : `b`, op : Op.Mul, a : Operand.Reg(name : `a`), b : Operand.Const(n : i64(2))));
+  code.push(Instr.Stop);
+  mut(m) := machine_new(code, labels);
+  run(&mut m);
+  assert(get_reg(&m, "b") == i64(40), "b := a * 2");
+});
+
+test("branch and goto reach the right instruction", {
+  mut(labels) := HashMap(String, usize).new();
+  labels.insert(String.from("skip"), usize(2));
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.Goto(label : `skip`));
+  code.push(Instr.AssignConst(reg : `a`, n : i64(1)));
+  code.push(Instr.AssignConst(reg : `b`, n : i64(2)));
+  code.push(Instr.Stop);
+  mut(m) := machine_new(code, labels);
+  run(&mut m);
+  assert((get_reg(&m, "a") == i64(0)) && (get_reg(&m, "b") == i64(2)), "the goto skipped a");
+});

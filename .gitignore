@@ -18,3 +18,7 @@ book/.vitepress/cache/
 # Scratch
 tmp/
 .probe/
+
+# yo test batch artifacts
+.yo_selftest_batch_*
+*.bin.c

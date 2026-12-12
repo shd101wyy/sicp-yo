@@ -1,0 +1,231 @@
+//! §5.1 — A register machine.
+//!
+//! SICP's chapter 5 shows that a procedure is a machine: registers, a control
+//! sequence, and a stack. This module builds one — an instruction interpreter
+//! with registers and a save/restore stack — and runs §5.1.1's `gcd` machine on
+//! it.
+//!
+//! ## Why the instructions are flat
+//!
+//! The book's `(assign val (op +) (reg a) (reg b))` is a tree: the operation
+//! holds operands. A tree inside an `enum` is a **cyclic type definition** in
+//! Yo when an operand is another `Self`-holding operation, so the instruction
+//! set here is flat: an `Assign` names an `Op` and exactly two operands, each a
+//! register or a constant. That is enough for every machine SICP draws by hand
+//! in §5.1 and §5.2, and it makes the evaluator a `match` rather than a
+//! recursive tree walk.
+//!
+//! ## The tail-call lesson
+//!
+//! In SICP, `ev-sequence`'s last expression runs in tail context, and the
+//! machine's `goto` is what makes that constant-space. This machine has no
+//! procedure calls at all — `Goto` is a jump, which is the point: control is a
+//! labelled instruction list, and jumping does not grow the stack. The
+//! chapter's text uses that fact to contrast the machine with the evaluator of
+//! chapter 4.
+
+{ ArrayList } :: import("std/collections/array-list");
+{ HashMap } :: import("std/collections/hash-map");
+{ String } :: import("std/string");
+{ panic } :: import("std/assert");
+
+/// §5.1.1 — an operand: a register's value or a constant.
+Operand :: enum(Reg(name : String), Const(n : i64));
+derive(Operand, Clone);
+
+/// §5.1.1 — the machine's primitive operations.
+Op :: enum(Add, Sub, Mul, Div, Rem, Eq, Lt, Gt);
+derive(Op, Clone);
+
+/// §5.1.1 — one machine instruction.
+///
+/// `Test` is the book's `(test (op =) (reg a) (reg b))` followed by a branch:
+/// Yo's version carries the label, so one instruction does what the book's two
+/// do.
+Instr :: enum(
+  Assign(reg : String, op : Op, a : Operand, b : Operand),
+  AssignConst(reg : String, n : i64),
+  AssignReg(reg : String, src : String),
+  Test(op : Op, a : String, b : String, label : String),
+  Branch(label : String),
+  Goto(label : String),
+  Save(reg : String),
+  Restore(reg : String),
+  Stop
+);
+derive(Instr, Clone);
+
+/// §5.1.1 — the machine: labelled instructions, registers, and the stack.
+Machine :: struct(
+  code : ArrayList(Instr),
+  labels : HashMap(String, usize),
+  registers : HashMap(String, i64),
+  stack : ArrayList(i64)
+);
+
+/// A fresh machine over an instruction list, with labels resolved.
+machine_new :: (fn(code : ArrayList(Instr), labels : HashMap(String, usize)) -> Machine)(
+  Machine(
+    code : code,
+    labels : labels,
+    registers : HashMap(String, i64).new(),
+    stack : ArrayList(i64).new()
+  )
+);
+
+/// Set a register's initial value.
+set_reg :: (fn(m : &mut Machine, name : &str, v : i64) -> unit)({
+  m.registers.insert(String.from(name), v);
+});
+
+/// Read a register (0 when unset, which the machine's own programs never need).
+get_reg :: (fn(m : &Machine, name : &str) -> i64)(
+  match(m.registers.get(name), .Some(v) => v.*, .None => i64(0))
+);
+
+/// The value of an operand.
+operand_value :: (fn(m : &Machine, op : &Operand) -> i64)(
+  match(op, .Reg(name) => get_reg(m, name.*.as_str()), .Const(n) => n.*)
+);
+
+/// Apply a primitive.
+apply_op :: (fn(op : &Op, a : i64, b : i64) -> i64)(
+  match(
+    op,
+    .Add => (a + b),
+    .Sub => (a - b),
+    .Mul => (a * b),
+    .Div => (a / b),
+    .Rem => (a % b),
+    _ => cond((a == b) => i64(1), true => i64(0))
+  )
+);
+
+/// The comparison's boolean, as 1 or 0.
+compare_op :: (fn(op : &Op, a : i64, b : i64) -> bool)(
+  match(op, .Eq => (a == b), .Lt => (a < b), .Gt => (a > b), _ => false)
+);
+
+/// §5.1.1 — run the machine until `Stop`.
+///
+/// The control is a program counter, and `Goto`/`Branch` write it — that is
+/// the book's "control is a labelled instruction sequence", and the reason a
+/// jump does not grow the stack. `Save`/`Restore` are the book's stack.
+run :: (fn(m : &mut Machine) -> unit)({
+  mut(pc) := usize(0);
+  mut(halted) := false;
+  while(!halted, {
+    instr := m.code(pc).clone();
+    match(
+      &instr,
+      .Assign(reg, op, a, b) => {
+        v := apply_op(op, operand_value(m, a), operand_value(m, b));
+        m.registers.insert(reg.*.clone(), v);
+        pc = (pc + usize(1));
+      },
+      .AssignConst(reg, n) => {
+        m.registers.insert(reg.*.clone(), n.*);
+        pc = (pc + usize(1));
+      },
+      .AssignReg(reg, src) => {
+        v := get_reg(m, src.*.as_str());
+        m.registers.insert(reg.*.clone(), v);
+        pc = (pc + usize(1));
+      },
+      .Test(op, a, b, label) => {
+        taken := compare_op(op, get_reg(m, a.*.as_str()), get_reg(m, b.*.as_str()));
+        if(taken, {
+          pc = jump_to(m, label.*.as_str());
+        }, {
+          pc = (pc + usize(1));
+        });
+      },
+      .Branch(label) => {
+        pc = jump_to(m, label.*.as_str());
+      },
+      .Goto(label) => {
+        pc = jump_to(m, label.*.as_str());
+      },
+      .Save(reg) => {
+        m.stack.push(get_reg(m, reg.*.as_str()));
+        pc = (pc + usize(1));
+      },
+      .Restore(reg) => {
+        v := match(m.stack.pop(), .Some(x) => x, .None => i64(0));
+        m.registers.insert(reg.*.clone(), v);
+        pc = (pc + usize(1));
+      },
+      .Stop => {
+        halted = true;
+      }
+    );
+  });
+});
+
+/// The label's instruction index.
+jump_to :: (fn(m : &Machine, label : &str) -> usize)(
+  match(m.labels.get(label), .Some(at) => at.*, .None => panic("no such label"))
+);
+
+/// §5.1.1 — the gcd machine's instruction list and labels (figure 5.4).
+///
+/// The book's controller:
+///
+///     test-b
+///       (test (op =) (reg b) (const 0))
+///       (branch (label gcd-done))
+///       (assign t (op rem) (reg a) (reg b))
+///       (assign a (reg b))
+///       (assign b (reg t))
+///       (goto (label test-b))
+///     gcd-done
+///
+/// `zero` is a register the book treats as a constant; here instruction 0
+/// loads it once, before the first test.
+gcd_machine :: (fn() -> Machine)({
+  mut(labels) := HashMap(String, usize).new();
+  labels.insert(String.from("test-b"), usize(1));
+  labels.insert(String.from("done"), usize(6));
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `zero`, n : i64(0)));
+  code.push(Instr.Test(op : Op.Eq, a : `b`, b : `zero`, label : `done`));
+  code.push(Instr.Assign(reg : `t`, op : Op.Rem, a : Operand.Reg(name : `a`), b : Operand.Reg(name : `b`)));
+  code.push(Instr.AssignReg(reg : `a`, src : `b`));
+  code.push(Instr.AssignReg(reg : `b`, src : `t`));
+  code.push(Instr.Goto(label : `test-b`));
+  code.push(Instr.Stop);
+  machine_new(code, labels)
+});
+
+/// §5.1.1 — the factorial machine: `n!` by a loop.
+///
+/// The book's figure 5.5 saves `n` before the recursive step; the iterative
+/// process needs no stack at all. `Test` jumps when its condition HOLDS, so the
+/// loop is `(test (op >) n 1) (branch body) (goto done)`.
+factorial_machine :: (fn() -> Machine)({
+  mut(labels) := HashMap(String, usize).new();
+  labels.insert(String.from("loop"), usize(2));
+  labels.insert(String.from("body"), usize(4));
+  labels.insert(String.from("done"), usize(7));
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `one`, n : i64(1)));
+  code.push(Instr.AssignConst(reg : `product`, n : i64(1)));
+  code.push(Instr.Test(op : Op.Gt, a : `n`, b : `one`, label : `body`));
+  code.push(Instr.Goto(label : `done`));
+  code.push(Instr.Assign(reg : `product`, op : Op.Mul, a : Operand.Reg(name : `product`), b : Operand.Reg(name : `n`)));
+  code.push(Instr.Assign(reg : `n`, op : Op.Sub, a : Operand.Reg(name : `n`), b : Operand.Const(n : i64(1))));
+  code.push(Instr.Goto(label : `loop`));
+  code.push(Instr.Stop);
+  machine_new(code, labels)
+});
+
+export(Operand);
+export(Op);
+export(Instr);
+export(Machine);
+export(machine_new);
+export(set_reg);
+export(get_reg);
+export(run);
+export(gcd_machine);
+export(factorial_machine);

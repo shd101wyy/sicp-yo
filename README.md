@@ -15,13 +15,13 @@ text is checked by CI.
 
 ## Status
 
-| Chapter | Code | Prose (en) | Prose (zh) |
-| ------- | ---- | ---------- | ---------- |
-| 1 — Building Abstractions with Procedures | ✅ | ✅ | ✅ |
-| 2 — Building Abstractions with Data | — | — | — |
-| 3 — Modularity, Objects, and State | — | — | — |
-| 4 — Metalinguistic Abstraction | — | — | — |
-| 5 — Computing with Register Machines | — | — | — |
+| Chapter | Code | Prose (en) | Prose (zh) | Tests |
+| ------- | ---- | ---------- | ---------- | ----- |
+| 1 — Building Abstractions with Procedures | ✅ | ✅ | ✅ | 30 |
+| 2 — Building Abstractions with Data | ✅ | ✅ | ✅ | 31 |
+| 3 — Modularity, Objects, and State | ✅ | ✅ | ✅ | 11 |
+| 4 — Metalinguistic Abstraction | ✅ | ✅ | ✅ | 12 |
+| 5 — Computing with Register Machines | ✅ | ✅ | ✅ | 9 |
 
 ## Project layout
 

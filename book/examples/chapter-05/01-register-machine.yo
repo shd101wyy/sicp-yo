@@ -1,0 +1,209 @@
+// §5.1 — A register machine.
+//
+// SICP's chapter 5 shows that a procedure is a machine: registers, a control
+// sequence, and a stack. This program is that machine, and it runs the book's
+// gcd and factorial controllers.
+{ println } :: import("std/fmt");
+{ ArrayList } :: import("std/collections/array-list");
+{ HashMap } :: import("std/collections/hash-map");
+{ String } :: import("std/string");
+{ panic } :: import("std/assert");
+
+// #region instr
+// §5.1.1 — an operand: a register's value or a constant.
+Operand :: enum(Reg(name : String), Const(n : i64));
+derive(Operand, Clone);
+
+// §5.1.1 — the machine's primitive operations.
+Op :: enum(Add, Sub, Mul, Div, Rem, Eq, Lt, Gt);
+derive(Op, Clone);
+
+// §5.1.1 — one machine instruction. `Test` jumps to its label when the
+// condition HOLDS; `Goto` jumps unconditionally.
+Instr :: enum(
+  Assign(reg : String, op : Op, a : Operand, b : Operand),
+  AssignConst(reg : String, n : i64),
+  AssignReg(reg : String, src : String),
+  Test(op : Op, a : String, b : String, label : String),
+  Branch(label : String),
+  Goto(label : String),
+  Save(reg : String),
+  Restore(reg : String),
+  Stop
+);
+derive(Instr, Clone);
+// #endregion instr
+
+// #region machine
+Machine :: struct(
+  code : ArrayList(Instr),
+  labels : HashMap(String, usize),
+  registers : HashMap(String, i64),
+  stack : ArrayList(i64)
+);
+
+machine_new :: (fn(code : ArrayList(Instr), labels : HashMap(String, usize)) -> Machine)(
+  Machine(
+    code : code,
+    labels : labels,
+    registers : HashMap(String, i64).new(),
+    stack : ArrayList(i64).new()
+  )
+);
+
+set_reg :: (fn(m : &mut Machine, name : &str, v : i64) -> unit)({
+  m.registers.insert(String.from(name), v);
+});
+
+get_reg :: (fn(m : &Machine, name : &str) -> i64)(
+  match(m.registers.get(name), .Some(v) => v.*, .None => i64(0))
+);
+
+operand_value :: (fn(m : &Machine, op : &Operand) -> i64)(
+  match(op, .Reg(name) => get_reg(m, name.*.as_str()), .Const(n) => n.*)
+);
+
+apply_op :: (fn(op : &Op, a : i64, b : i64) -> i64)(
+  match(
+    op,
+    .Add => (a + b),
+    .Sub => (a - b),
+    .Mul => (a * b),
+    .Div => (a / b),
+    .Rem => (a % b),
+    _ => cond((a == b) => i64(1), true => i64(0))
+  )
+);
+
+compare_op :: (fn(op : &Op, a : i64, b : i64) -> bool)(
+  match(op, .Eq => (a == b), .Lt => (a < b), .Gt => (a > b), _ => false)
+);
+
+jump_to :: (fn(m : &Machine, label : &str) -> usize)(
+  match(m.labels.get(label), .Some(at) => at.*, .None => panic("no such label"))
+);
+// #endregion machine
+
+// #region run
+// §5.1.1 — the control loop. `Goto`/`Branch` write the program counter, so a
+// jump does not grow the stack: this is the book's "control is a labelled
+// instruction sequence", and the reason a tail call is a jump.
+run :: (fn(m : &mut Machine) -> unit)({
+  mut(pc) := usize(0);
+  mut(halted) := false;
+  while(!halted, {
+    instr := m.code(pc).clone();
+    match(
+      &instr,
+      .Assign(reg, op, a, b) => {
+        v := apply_op(op, operand_value(m, a), operand_value(m, b));
+        m.registers.insert(reg.*.clone(), v);
+        pc = (pc + usize(1));
+      },
+      .AssignConst(reg, n) => {
+        m.registers.insert(reg.*.clone(), n.*);
+        pc = (pc + usize(1));
+      },
+      .AssignReg(reg, src) => {
+        v := get_reg(m, src.*.as_str());
+        m.registers.insert(reg.*.clone(), v);
+        pc = (pc + usize(1));
+      },
+      .Test(op, a, b, label) => {
+        taken := compare_op(op, get_reg(m, a.*.as_str()), get_reg(m, b.*.as_str()));
+        if(taken, {
+          pc = jump_to(m, label.*.as_str());
+        }, {
+          pc = (pc + usize(1));
+        });
+      },
+      .Branch(label) => {
+        pc = jump_to(m, label.*.as_str());
+      },
+      .Goto(label) => {
+        pc = jump_to(m, label.*.as_str());
+      },
+      .Save(reg) => {
+        m.stack.push(get_reg(m, reg.*.as_str()));
+        pc = (pc + usize(1));
+      },
+      .Restore(reg) => {
+        v := match(m.stack.pop(), .Some(x) => x, .None => i64(0));
+        m.registers.insert(reg.*.clone(), v);
+        pc = (pc + usize(1));
+      },
+      .Stop => {
+        halted = true;
+      }
+    );
+  });
+});
+
+// #endregion run
+
+// #region gcd
+// §5.1.1 — figure 5.4's gcd controller.
+gcd_machine :: (fn() -> Machine)({
+  mut(labels) := HashMap(String, usize).new();
+  labels.insert(String.from("test-b"), usize(1));
+  labels.insert(String.from("done"), usize(6));
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `zero`, n : i64(0)));
+  code.push(Instr.Test(op : Op.Eq, a : `b`, b : `zero`, label : `done`));
+  code.push(Instr.Assign(reg : `t`, op : Op.Rem, a : Operand.Reg(name : `a`), b : Operand.Reg(name : `b`)));
+  code.push(Instr.AssignReg(reg : `a`, src : `b`));
+  code.push(Instr.AssignReg(reg : `b`, src : `t`));
+  code.push(Instr.Goto(label : `test-b`));
+  code.push(Instr.Stop);
+  machine_new(code, labels)
+});
+// #endregion gcd
+
+// #region factorial
+// §5.1.1 — figure 5.5's factorial, as an iterative loop.
+factorial_machine :: (fn() -> Machine)({
+  mut(labels) := HashMap(String, usize).new();
+  labels.insert(String.from("loop"), usize(2));
+  labels.insert(String.from("body"), usize(4));
+  labels.insert(String.from("done"), usize(7));
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `one`, n : i64(1)));
+  code.push(Instr.AssignConst(reg : `product`, n : i64(1)));
+  code.push(Instr.Test(op : Op.Gt, a : `n`, b : `one`, label : `body`));
+  code.push(Instr.Goto(label : `done`));
+  code.push(Instr.Assign(reg : `product`, op : Op.Mul, a : Operand.Reg(name : `product`), b : Operand.Reg(name : `n`)));
+  code.push(Instr.Assign(reg : `n`, op : Op.Sub, a : Operand.Reg(name : `n`), b : Operand.Const(n : i64(1))));
+  code.push(Instr.Goto(label : `loop`));
+  code.push(Instr.Stop);
+  machine_new(code, labels)
+});
+// #endregion factorial
+
+// expect: 2
+// expect: 720
+// expect: 5
+main :: (fn() -> unit)({
+  mut(g) := gcd_machine();
+  set_reg(&mut g, "a", i64(206));
+  set_reg(&mut g, "b", i64(40));
+  run(&mut g);
+  println(`${get_reg(&g, "a")}`);
+
+  mut(f) := factorial_machine();
+  set_reg(&mut f, "n", i64(6));
+  run(&mut f);
+  println(`${get_reg(&f, "product")}`);
+
+  // A stack round-trip: save a, overwrite it, restore it.
+  mut(labels) := HashMap(String, usize).new();
+  mut(code) := ArrayList(Instr).new();
+  code.push(Instr.AssignConst(reg : `a`, n : i64(5)));
+  code.push(Instr.Save(reg : `a`));
+  code.push(Instr.AssignConst(reg : `a`, n : i64(9)));
+  code.push(Instr.Restore(reg : `a`));
+  code.push(Instr.Stop);
+  mut(s) := machine_new(code, labels);
+  run(&mut s);
+  println(`${get_reg(&s, "a")}`);
+});
+export(main);
