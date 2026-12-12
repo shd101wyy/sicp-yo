@@ -66,7 +66,7 @@ Renaming a region or moving a file breaks the build; that is deliberate.
 ```bash
 yo check ./src                     # after every edit
 yo test ./tests/chapter-01/elements.test.yo --parallel 1   # one file per run
-yo build test                      # the whole suite (fast: 30 tests)
+yo build test                      # the whole suite (fast: 93 tests)
 yo fmt book/examples src           # format; --check verifies
 python3 scripts/check-book-examples.py
 ```
@@ -102,6 +102,7 @@ Yo tree before assuming a limit still holds.
 | `Impl` is static dispatch: two closure literals in two `cond` arms are E0601 | any "return one of two procedures" | `Rc(Dyn(Fn(...)))` when the choice is dynamic |
 | `Impl(Fn(...))` is move-only | higher-order procedures | take `&Impl(Fn(...))`, lend with `&` at the call site |
 | A block-level `fn` does not capture | §1.1.7's internal definitions | module-level helpers taking parameters, or closures bound with `:=` |
+| Mutually recursive type definitions are rejected ("cyclic definition") | §4's `Value` ↔ `Frame`, §5's instruction trees | environment is a **frame index** into `Store`; instructions are **flat** with an `Op` and two `Operand`s |
 | No operator precedence | every expression | parentheses, as SICP's own examples do |
 
 ## Building the site
